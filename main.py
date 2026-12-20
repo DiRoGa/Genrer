@@ -1,298 +1,276 @@
-import numpy as np
-import pandas as pd
-import streamlit as st
-import spotipy
-from spotipy.oauth2 import SpotifyOAuth
-from dotenv import load_dotenv
-from langdetect import detect
-import base64
+"""Genrer: analiza playlists de Spotify y crea mezclas por género."""
+
 import os
-import json
-import time
+import re
+from urllib.parse import urlparse
+
 import altair as alt
+import pandas as pd
+import spotipy
+import streamlit as st
+from dotenv import load_dotenv
+from spotipy.oauth2 import SpotifyOAuth
 
-# --- Cargar credenciales ---
 load_dotenv()
-CLIENT_ID = os.getenv("SPOTIPY_CLIENT_ID")
-CLIENT_SECRET = os.getenv("SPOTIPY_CLIENT_SECRET")
-REDIRECT_URI = os.getenv("SPOTIPY_REDIRECT_URI")
-SCOPE = "playlist-modify-public ugc-image-upload"
-TOKEN_INFO_KEY = "token_info"
 
-# --- Autenticación Spotify ---
-def get_spotify_client():
-    auth_manager = SpotifyOAuth(
-        client_id=CLIENT_ID,
-        client_secret=CLIENT_SECRET,
-        redirect_uri=REDIRECT_URI,
-        scope=SCOPE,
-        cache_path=".cache"
-    )
+SCOPES = "playlist-modify-private playlist-modify-public"
+GENRES = [
+    "Hip-Hop", "Electrónica", "Pop", "Rock", "Clásica", "Jazz", "Latina",
+    "R&B / Soul", "Country", "Folk", "Reggae", "Blues", "Otros", "Sin clasificar",
+]
+GENRE_KEYWORDS = {
+    "Hip-Hop": ("hip hop", "hip-hop", "rap", "trap", "drill", "grime"),
+    "Electrónica": ("electronic", "house", "techno", "edm", "dubstep", "trance", "ambient", "synthwave"),
+    "Pop": ("pop", "k-pop", "j-pop"),
+    "Rock": ("rock", "punk", "metal", "grunge", "emo"),
+    "Clásica": ("classical", "baroque", "opera", "symphonic"),
+    "Jazz": ("jazz", "bebop", "swing"),
+    "Latina": ("latin", "reggaeton", "salsa", "bachata", "cumbia", "tango"),
+    "R&B / Soul": ("r&b", "soul", "funk", "motown"),
+    "Country": ("country", "bluegrass", "americana"),
+    "Folk": ("folk", "celtic"),
+    "Reggae": ("reggae", "dancehall", "ska", "dub"),
+    "Blues": ("blues",),
+    "Otros": ("soundtrack", "musical", "experimental"),
+}
 
-    token_info = st.session_state.get(TOKEN_INFO_KEY)
 
-    if token_info and not auth_manager.is_token_expired(token_info):
-        return spotipy.Spotify(auth=token_info['access_token'])
+def get_playlist_id(value):
+    """Accept a Spotify playlist URL, URI, or ID and return its ID."""
+    value = value.strip()
+    if value.startswith("spotify:"):
+        value = value.split(":")[-1]
+    elif "spotify.com" in value:
+        parts = urlparse(value).path.strip("/").split("/")
+        if len(parts) >= 2 and parts[-2] == "playlist":
+            value = parts[-1]
 
-    if not token_info:
-        token_info = auth_manager.get_cached_token()
-        if token_info:
-            st.session_state[TOKEN_INFO_KEY] = token_info
-            return spotipy.Spotify(auth=token_info['access_token'])
+    playlist_id = value.split("?")[0]
+    if not re.fullmatch(r"[A-Za-z0-9]+", playlist_id):
+        raise ValueError(f"URL o ID de playlist no válido: {value}")
+    return playlist_id
 
-    # Solicitar autenticación manual
-    auth_url = auth_manager.get_authorize_url()
-    with st.expander("🔐 Autorizar acceso a Spotify", expanded=True):
-        st.markdown(
-            f"""
-            <div style="background-color:transparent;padding:10px;border-radius:8px;color:white">
-                <b>1. Haz clic en el botón para autorizar:</b><br>
-                <a href="{auth_url}" target="_blank">
-                    <button style="background-color:#1DB954;color:white;padding:8px 16px;border:none;border-radius:4px">
-                        Autorizar en Spotify
-                    </button>
-                </a><br><br>
-                <b>2. Luego, pega aquí la URL completa de redirección:</b>
-            </div>
-            """, unsafe_allow_html=True
+
+@st.cache_data(ttl=300, show_spinner=False)
+def fetch_tracks(_spotify, playlist_ids):
+    """Fetch playlist metadata and tracks, preserving first occurrence of duplicates."""
+    tracks_by_uri = {}
+    for playlist_id in playlist_ids:
+        playlist = _spotify.playlist(playlist_id, fields="id,name,tracks.total")
+        page = _spotify.playlist_items(
+            playlist_id, limit=100, additional_types=("track",)
         )
-        redirect_response = st.text_input("🔗 Pega aquí la URL después de autorizar")
-
-        if redirect_response:
-            code = auth_manager.parse_response_code(redirect_response)
-            if code:
-                token_info = auth_manager.get_access_token(code, as_dict=True)
-                st.session_state[TOKEN_INFO_KEY] = token_info
-                st.success("✅ Autenticación completada, ya puedes continuar")
-                return spotipy.Spotify(auth=token_info['access_token'])
-            else:
-                st.error("⚠️ No se pudo obtener el código de autorización")
-
-    return None
-
-# --- Helpers Spotify ---
-def get_playlist_id_from_url(url):
-    return url.split("playlist/")[1].split("?")[0] if "playlist/" in url else url
-
-def get_playlist_tracks(sp, playlist_id):
-    tracks = []
-    results = sp.playlist_tracks(playlist_id, limit=100)  # Spotify API máximo 100 por página
-    tracks.extend(results['items'])
-    while results['next']:
-        results = sp.next(results)
-        tracks.extend(results['items'])
-    return tracks
-
-def safe_get_artist(sp, artist_id):
-    while True:
-        try:
-            return sp.artist(artist_id)
-        except spotipy.exceptions.SpotifyException as e:
-            if e.http_status == 429:
-                retry = int(e.headers.get('Retry-After', 1))
-                st.error(f"Spotify rate limit: esperar {retry} s")
-                st.stop()
-            raise
-
-def load_cache(filename="artist_genre_cache.json"):
-    return json.load(open(filename, "r", encoding="utf-8")) if os.path.exists(filename) else {}
-
-def save_cache(cache, filename="artist_genre_cache.json"):
-    with open(filename, "w", encoding="utf-8") as f:
-        json.dump(cache, f)
-
-def get_genres_from_tracks(sp, tracks, artist_filter=None, language_filter=None):
-    genre_tracks = {}
-    cache = load_cache()
-    progress = st.progress(0)
-
-    for idx, track in enumerate(tracks):
-        info = track.get('track')
-        if not info:
-            continue
-
-        artist = info['artists'][0]
-        name = artist['name']
-        aid = artist['id']
-
-        if artist_filter and artist_filter.lower() not in name.lower():
-            continue
-        if language_filter:
-            try:
-                if detect(name) != language_filter:
+        while page:
+            for item in page.get("items", []):
+                track = item.get("track") or {}
+                uri = track.get("uri")
+                if not uri or track.get("is_local") or uri in tracks_by_uri:
                     continue
-            except:
-                pass
+                tracks_by_uri[uri] = {
+                    "uri": uri,
+                    "Canción": track.get("name", "Sin título"),
+                    "Artistas": ", ".join(
+                        artist.get("name", "") for artist in track.get("artists", [])
+                    ),
+                    "Duración (min)": (track.get("duration_ms") or 0) / 60000,
+                    "Popularidad": track.get("popularity"),
+                    "Año": (track.get("album", {}).get("release_date") or "")[:4],
+                    "Fuente": playlist.get("name", playlist_id),
+                }
+            page = _spotify.next(page) if page.get("next") else None
+    return list(tracks_by_uri.values())
 
-        if aid in cache:
-            genres = cache[aid]
-        else:
-            time.sleep(0.2)
-            art = safe_get_artist(sp, aid)
-            genres = art.get('genres') or ['Unknown']
-            cache[aid] = genres
 
-        for genre in genres:
-            genre_tracks.setdefault(genre, []).append(info['uri'])
+def classify_track(title, artists, source):
+    """Make a transparent, rough guess from track and source text."""
+    text = f"{title} {artists} {source}".casefold()
+    for genre, keywords in GENRE_KEYWORDS.items():
+        if any(keyword in text for keyword in keywords):
+            return genre
+    return "Sin clasificar"
 
-        progress.progress((idx + 1) / len(tracks))
 
-    save_cache(cache)
-    return genre_tracks
+def connect_spotify():
+    """Authenticate through Spotify and return an API client and user profile."""
+    env_names = (
+        "SPOTIPY_CLIENT_ID", "SPOTIPY_CLIENT_SECRET", "SPOTIPY_REDIRECT_URI"
+    )
+    client_id, client_secret, redirect_uri = (os.getenv(name) for name in env_names)
+    if not all((client_id, client_secret, redirect_uri)):
+        st.error("Configura SPOTIPY_CLIENT_ID, SPOTIPY_CLIENT_SECRET y SPOTIPY_REDIRECT_URI en .env.")
+        st.stop()
 
-def create_playlist(sp, user_id, name, uris):
-    pl = sp.user_playlist_create(user=user_id, name=name, public=True)
-    sp.playlist_add_items(pl['id'], uris)
-    return pl['id'], pl['external_urls']['spotify']
+    auth = SpotifyOAuth(
+        client_id=client_id,
+        client_secret=client_secret,
+        redirect_uri=redirect_uri,
+        scope=SCOPES,
+        cache_path=None,
+    )
+    token = st.session_state.get("spotify_token")
+    if token and auth.is_token_expired(token):
+        refresh_token = token.get("refresh_token")
+        token = auth.refresh_access_token(refresh_token) if refresh_token else None
 
-def upload_cover_image(sp, playlist_id, image_file):
-    encoded = base64.b64encode(image_file.read())
-    sp.playlist_upload_cover_image(playlist_id, encoded)
+    if not token:
+        st.markdown("### Conecta tu cuenta")
+        st.write("Autoriza Genrer para crear playlists públicas o privadas. No pedimos acceso a tu contraseña.")
+        st.link_button("Continuar con Spotify", auth.get_authorize_url(), type="primary")
+        query = st.query_params
+        error = query.get("error")
+        code = query.get("code")
+        if error:
+            st.error("Spotify no concedió el acceso. Puedes volver a intentarlo con el botón.")
+            st.query_params.clear()
+        elif code:
+            try:
+                token = auth.get_access_token(code, as_dict=True, check_cache=False)
+                st.session_state.spotify_token = token
+                st.query_params.clear()
+                st.rerun()
+            except Exception as exc:
+                st.error(f"No se pudo completar la autorización: {exc}")
+        st.stop()
 
-# --- Interfaz Streamlit ---
-st.set_page_config(page_title="🎧 Genrer", page_icon="🎵")
-st.title("🎧 Genrer: Spotify Genre Classifier")
+    st.session_state.spotify_token = token
+    spotify = spotipy.Spotify(auth=token["access_token"])
+    try:
+        user = spotify.current_user()
+    except Exception:
+        st.session_state.pop("spotify_token", None)
+        st.rerun()
+    with st.sidebar:
+        st.caption(f"Conectado como **{user.get('display_name') or user['id']}**")
+        if st.button("Desconectar Spotify"):
+            st.session_state.pop("spotify_token", None)
+            st.rerun()
+    return spotify, user
 
-sp = get_spotify_client()
-if not sp:
-    st.stop()
 
-try:
-    user_id = sp.current_user()["id"]
-except spotipy.exceptions.SpotifyException as e:
-    st.error(f"Autenticación fallida: {e}")
-    st.stop()
+def render_analysis(spotify, user):
+    """Render analysis, editable genre assignments, and playlist creation controls."""
+    rows = st.session_state.get("tracks", [])
+    if not rows:
+        return
 
-with st.form("playlist_form"):
-    playlist_url = st.text_input("🎼 URL de la playlist de Spotify")
-    artist_filter = st.text_input("🎤 Filtrar por artista (opcional)")
-    lang_filter = st.text_input("🌍 Filtrar idioma ISO (opcional, ej: 'en', 'es')")
-    submitted = st.form_submit_button("Analizar géneros")
+    st.info(
+        "Spotify ya no ofrece datos de género de artista de forma fiable para este uso. "
+        "La clasificación inicial es heurística y editable; revisa las asignaciones antes de crear la playlist."
+    )
+    labels = st.session_state.setdefault("labels", {})
+    for row in rows:
+        labels.setdefault(
+            row["uri"], classify_track(row["Canción"], row["Artistas"], row["Fuente"])
+        )
 
-if submitted and playlist_url:
-    with st.spinner("🔍 Obteniendo canciones de Spotify..."):
+    frame = pd.DataFrame(rows)
+    frame["Género"] = [labels[row["uri"]] for row in rows]
+    st.subheader("Resumen de las playlists de origen")
+    columns = st.columns(4)
+    columns[0].metric("Canciones únicas", len(frame))
+    artist_names = {
+        artist.strip()
+        for artists in frame["Artistas"]
+        for artist in artists.split(",")
+        if artist.strip()
+    }
+    columns[1].metric("Artistas", len(artist_names))
+    columns[2].metric("Duración", f"{frame['Duración (min)'].sum():.0f} min")
+    columns[3].metric("Fuentes", frame["Fuente"].nunique())
+
+    st.subheader("Estadísticas por género")
+    stats = frame.groupby("Género").agg(
+        Canciones=("uri", "count"),
+        **{
+            "Popularidad media": ("Popularidad", "mean"),
+            "Duración media (min)": ("Duración (min)", "mean"),
+        },
+    ).reset_index()
+    st.dataframe(stats, hide_index=True, use_container_width=True)
+    chart = alt.Chart(stats).mark_bar().encode(
+        x=alt.X("Género:N", sort="-y"),
+        y=alt.Y("Canciones:Q"),
+        tooltip=["Género", "Canciones"],
+    ).properties(height=240)
+    st.altair_chart(chart, use_container_width=True)
+
+    st.subheader("Revisa la clasificación")
+    edited = st.data_editor(
+        frame[["Canción", "Artistas", "Fuente", "Género"]],
+        hide_index=True,
+        column_config={
+            "Género": st.column_config.SelectboxColumn(options=GENRES)
+        },
+        use_container_width=True,
+        key="track_editor",
+    )
+    labels.update({row["uri"]: genre for row, genre in zip(rows, edited["Género"])})
+
+    with st.form("create_playlist"):
+        available_genres = sorted(set(edited["Género"]))
+        selected_genres = st.multiselect(
+            "Géneros para la nueva playlist",
+            available_genres,
+            default=[g for g in available_genres if g != "Sin clasificar"],
+        )
+        default_name = " + ".join(selected_genres)[:100] or "Genrer mix"
+        name = st.text_input("Nombre de playlist", default_name)
+        public = st.checkbox("Hacer pública", value=False)
+        create = st.form_submit_button("Crear playlist seleccionada")
+
+    if create:
+        uris = list(dict.fromkeys(
+            row["uri"]
+            for row, genre in zip(rows, edited["Género"])
+            if genre in selected_genres
+        ))
+        if not uris:
+            st.warning("Selecciona al menos un género con canciones.")
+            return
+        playlist = spotify.user_playlist_create(
+            user=user["id"],
+            name=name,
+            public=public,
+            description="Creada con Genrer a partir de playlists de referencia",
+        )
+        for start in range(0, len(uris), 100):
+            spotify.playlist_add_items(playlist["id"], uris[start:start + 100])
+        st.success("Playlist creada.")
+        st.markdown(f"[Abrir en Spotify]({playlist['external_urls']['spotify']})")
+
+
+def main():
+    st.set_page_config(page_title="Genrer", page_icon="🎵", layout="wide")
+    st.title("🎧 Genrer")
+    st.caption("Convierte playlists de referencia en nuevas playlists organizadas por género.")
+    spotify, user = connect_spotify()
+
+    with st.form("source_playlists"):
+        sources = st.text_area("Playlists de origen (una URL o ID por línea)")
+        analyze = st.form_submit_button("Analizar playlists")
+
+    if analyze:
         try:
-            playlist_id = get_playlist_id_from_url(playlist_url)
-            tracks = get_playlist_tracks(sp, playlist_id)
-            if not tracks:
-                st.warning("No se encontraron canciones.")
+            playlist_ids = list(dict.fromkeys(
+                get_playlist_id(value)
+                for value in sources.splitlines()
+                if value.strip()
+            ))
+            if not playlist_ids:
+                st.warning("Añade al menos una playlist.")
             else:
-                genres = get_genres_from_tracks(sp, tracks, artist_filter, lang_filter)
-                st.session_state["genres"] = genres
-                st.success(f"Géneros encontrados: {len(genres)}")
+                st.session_state.tracks = fetch_tracks(spotify, tuple(playlist_ids))
+                st.session_state.labels = {}
+                if not st.session_state.tracks:
+                    st.warning("No se encontraron canciones disponibles en esas playlists.")
+        except Exception as exc:
+            st.error(f"No se pudieron leer las playlists: {exc}")
 
-                # --- Estadísticas de canciones ---
-                artist_genres_cache = load_cache()
-                rows = []
+    try:
+        render_analysis(spotify, user)
+    except Exception as exc:
+        st.error(f"No se pudo completar la operación: {exc}")
 
-                for t in tracks:
-                    info = t.get('track')
-                    if not info:
-                        continue
 
-                    track_name = info['name']
-                    popularity = info.get('popularity', np.nan)
-                    duration_sec = int(info.get('duration_ms', 0) / 1000)
-                    artists_names = ", ".join([a['name'] for a in info['artists']])
-                    main_artist_id = info['artists'][0]['id']
-
-                    if main_artist_id in artist_genres_cache:
-                        genres_list = artist_genres_cache[main_artist_id]
-                    else:
-                        art = safe_get_artist(sp, main_artist_id)
-                        genres_list = art.get('genres') or ['Unknown']
-                        artist_genres_cache[main_artist_id] = genres_list
-
-                    macro_genre = "Desconocido"
-                    for g in genres_list:
-                        simplified = g.lower()
-                        if "rap" in simplified or "trap" in simplified or "hip hop" in simplified:
-                            macro_genre = "Hip-Hop"
-                            break
-                        elif "pop" in simplified:
-                            macro_genre = "Pop"
-                            break
-                        elif "rock" in simplified or "indie" in simplified:
-                            macro_genre = "Rock"
-                            break
-                        elif "classical" in simplified:
-                            macro_genre = "Classical"
-                            break
-                        elif "jazz" in simplified:
-                            macro_genre = "Jazz"
-                            break
-                        elif "techno" in simplified or "electro" in simplified or "house" in simplified:
-                            macro_genre = "Electronic"
-                            break
-
-                    rows.append({
-                        "Canción": track_name,
-                        "Artistas": artists_names,
-                        "Popularidad": popularity,
-                        "Duración (s)": duration_sec,
-                        "Macro-género": macro_genre
-                    })
-
-                save_cache(artist_genres_cache)
-
-                df = pd.DataFrame(rows)
-
-                if not df.empty:
-                    with st.expander("📊 Estadísticas y análisis por Macro-género", expanded=True):
-                        st.dataframe(df)
-
-                        color_map = {
-                            "Hip-Hop": "#1f77b4", "Electronic": "#ff7f0e", "Pop": "#2ca02c",
-                            "Rock": "#d62728", "Classical": "#9467bd", "Jazz": "#8c564b"
-                        }
-
-                        # Canciones por género
-                        count_data = df.groupby("Macro-género").size().reset_index(name="Cantidad")
-                        chart1 = alt.Chart(count_data).mark_bar().encode(
-                            x=alt.X("Macro-género", sort="-y"),
-                            y="Cantidad",
-                            color=alt.Color("Macro-género", scale=alt.Scale(domain=list(color_map.keys()),
-                                                                            range=list(color_map.values()))),
-                            tooltip=["Macro-género", "Cantidad"]
-                        ).properties(title="Número de canciones por Macro-género")
-                        st.altair_chart(chart1, use_container_width=True)
-
-                        # Popularidad media
-                        pop_data = df.groupby("Macro-género")["Popularidad"].mean().reset_index()
-                        chart2 = alt.Chart(pop_data).mark_bar().encode(
-                            x=alt.X("Macro-género", sort="-y"),
-                            y=alt.Y("Popularidad", title="Popularidad media"),
-                            color=alt.Color("Macro-género", scale=alt.Scale(domain=list(color_map.keys()),
-                                                                            range=list(color_map.values()))),
-                            tooltip=["Macro-género", alt.Tooltip("Popularidad", format=".2f")]
-                        ).properties(title="Popularidad media por Macro-género")
-                        st.altair_chart(chart2, use_container_width=True)
-
-                        # Duración media
-                        dur_data = df.groupby("Macro-género")["Duración (s)"].mean().reset_index()
-                        chart3 = alt.Chart(dur_data).mark_bar().encode(
-                            x=alt.X("Macro-género", sort="-y"),
-                            y=alt.Y("Duración (s)", title="Duración media (s)"),
-                            color=alt.Color("Macro-género", scale=alt.Scale(domain=list(color_map.keys()),
-                                                                            range=list(color_map.values()))),
-                            tooltip=["Macro-género", alt.Tooltip("Duración (s)", format=".2f")]
-                        ).properties(title="Duración media por Macro-género")
-                        st.altair_chart(chart3, use_container_width=True)
-
-        except Exception as e:
-            st.error(f"Error: {e}")
-
-if "genres" in st.session_state:
-    genres = st.session_state["genres"]
-    selected = st.multiselect("🎧 Selecciona géneros para nueva playlist", sorted(genres.keys()))
-    if selected:
-        name = st.text_input("📛 Nombre de la nueva playlist", " + ".join(selected)[:100])
-        cover = st.file_uploader("📷 Imagen de portada (opcional, JPG)", type=["jpg", "jpeg"])
-        if st.button("🎵 Crear playlist"):
-            uris = list(set(uri for g in selected for uri in genres[g]))
-            with st.spinner("🎁 Creando playlist..."):
-                pl_id, url = create_playlist(sp, user_id, name, uris)
-                if cover:
-                    upload_cover_image(sp, pl_id, cover)
-                st.success("✅ Playlist creada")
-                st.markdown(f"[🔗 Abrir en Spotify]({url})")
+if __name__ == "__main__":
+    main()
