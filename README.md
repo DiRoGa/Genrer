@@ -1,49 +1,28 @@
-# 🎧 Genrer
+# Genrer
 
-This web application allows you to analyze the musical genres of a Spotify playlist and create new playlists organized by genre.
+Streamlit app para analizar playlists de referencia, proponer géneros a partir de texto, revisar canciones y crear una nueva playlist en Spotify.
 
-## 🚀 How to Use
+## Configuración
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/DiRoGa/genrer.git
-   cd genrer
-   ```
+Crea una app en Spotify for Developers y configura su Redirect URI con la URL de tu instancia Streamlit, por ejemplo `https://tu-app.streamlit.app`. La URI debe coincidir exactamente con `SPOTIPY_REDIRECT_URI`.
 
-2. Create a `.env` file with your Spotify credentials.
+En local, configura un `.env`; en Streamlit Community Cloud, añade estas claves en App settings → Secrets:
 
-3. Install the dependencies:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-4. Run the app:
-   ```bash
-   streamlit run main.py
-   ```
-
-## 🌐 Deploy
-
-You can easily deploy this app to [Streamlit Cloud](https://streamlit.io/cloud) or Render.
-
-## 🔐 Required Environment Variables
-
-Include a `.env` file with the following:
-
-```env
-SPOTIPY_CLIENT_ID=your_spotify_client_id
-SPOTIPY_CLIENT_SECRET=your_spotify_client_secret
-SPOTIPY_REDIRECT_URI=http://localhost:8501
+```toml
+SPOTIPY_CLIENT_ID = "..."
+SPOTIPY_CLIENT_SECRET = "..."
+SPOTIPY_REDIRECT_URI = "https://tu-app.streamlit.app"
 ```
 
-## 📸 Screenshots (optional)
+En modo de desarrollo, añade las cuentas de prueba a la lista de usuarios permitidos de Spotify.
 
-![Example Image](https://github.com/DiRoGa/Genrer/blob/main/assets/example.png?raw=true)
+```bash
+pip install -r requirements.txt
+streamlit run main.py
+```
 
-## 📄 License
+## Flujo
 
-MIT License. Free to use and modify.
+Conecta Spotify, introduce una o varias playlists, revisa las fuentes, estadísticas y clasificación editable, elige géneros y comprueba la vista previa antes de crear la playlist pública o privada.
 
----
-
-Made with ❤️ using Streamlit and the Spotify API.
+Spotify ha retirado o restringido endpoints de audio y ha marcado los géneros de artista como obsoletos. La clasificación de Genrer es una sugerencia heurística basada en texto y no pretende ser una taxonomía oficial.
