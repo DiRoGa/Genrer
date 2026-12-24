@@ -14,6 +14,7 @@ from dotenv import load_dotenv
 from spotipy.cache_handler import MemoryCacheHandler
 from spotipy.oauth2 import SpotifyOAuth
 
+import motion
 from genre_pipeline import assign, new_state, resolve, row_artists, split_by_genre
 from genre_service import GENRES, UNCLASSIFIED
 from musicbrainz_service import MusicBrainzGenres
@@ -28,6 +29,17 @@ load_dotenv()
 PRIVACY = Path(__file__).with_name("PRIVACY.md")
 SPLIT, MIX = "One playlist per genre", "One combined playlist"
 STYLE = """<style>
+/* Big buttons instead of small text, so the tabs are hard to miss. */
+[data-testid="stTabs"] [role="tablist"] {gap: .5rem;}
+[data-testid="stTabs"] [role="tab"] {flex: 1; justify-content: center; padding: .8rem 1rem; height: auto;
+    border: 1px solid rgb(255 255 255 / .18); border-radius: .6rem; background: rgb(30 30 30 / .7);}
+[data-testid="stTabs"] [role="tab"][aria-selected="true"] {background: rgb(29 185 84 / .18); border-color: #1DB954;}
+[data-testid="stTabs"] [role="tab"] p {font-size: 1.1rem; font-weight: 600;}
+@media (max-width: 640px) { /* the three must fit on a phone */
+    [data-testid="stTabs"] [role="tablist"] {gap: .3rem;}
+    [data-testid="stTabs"] [role="tab"] {padding: .7rem .3rem;}
+    [data-testid="stTabs"] [role="tab"] p {font-size: .95rem;}
+}
 [data-testid="stMainBlockContainer"] {max-width: 1080px; padding-top: 3rem;}
 /* Keep the create panel in view while scrolling through the genres. */
 [data-testid="stColumn"]:has(.st-key-create_panel) {position: sticky; top: 4rem; align-self: flex-start;
@@ -74,8 +86,10 @@ def connect_spotify():
 
 
 def render_sign_in(auth):
+    motion.apply()
+    motion.equalizer()
     _, middle, _ = st.columns([1, 2, 1])
-    with middle:
+    with middle.container(key="page_sign_in"):
         st.title("🎧 Genrer")
         st.markdown("#### Turn one big playlist into a playlist for every genre")
         st.markdown("1. Pick one of your Spotify playlists.\n"
@@ -120,6 +134,7 @@ def render_header(user):
         if st.button("Disconnect", width="stretch"):
             st.session_state.clear()  # including the songs and playlists that were read
             st.rerun()
+        st.toggle("Animations", value=True, key="animations")
         st.caption("To withdraw access completely, remove Genrer from "
                    "[your Spotify account](https://www.spotify.com/account/apps/).")
 
@@ -169,8 +184,9 @@ def analyze(sp, ids):
 
 def render_input(sp):
     ss = st.session_state
+    motion.equalizer()
     _, middle, _ = st.columns([1, 3, 1])
-    with middle:
+    with middle.container(key="page_choose"):
         st.markdown("### Choose a playlist to split")
         if "my_playlists" not in ss:
             try:
@@ -186,6 +202,8 @@ def render_input(sp):
             text = st.text_area("Or paste links", placeholder="https://open.spotify.com/playlist/…",
                                 help="One Spotify playlist link per line.", height=80)
             submitted = st.form_submit_button("Find genres", type="primary", width="stretch")
+        st.caption("Next you'll get three tabs: **Playlists** to create them, **Songs** to correct genres, and "
+                   "**Stats** with charts and facts.")
         if not submitted:
             return
         try:
@@ -213,45 +231,65 @@ def current_labels(rows):
     return {row["uri"]: ss.manual.get(row["uri"], ss.assigned[row["uri"]]["label"]) for row in rows}
 
 
-def render_missing(rows):
-    """Offer to look up the artists that still have no genre."""
+def main_genre(rows):
+    """Most common genre, or None. It also refreshes the genre found for each song."""
+    # Worked out on every run, so an interrupted search still shows what it found.
+    st.session_state.assigned = assign(rows, st.session_state.genre_state)
+    genres = Counter(genre for genre in current_labels(rows).values() if genre != UNCLASSIFIED)
+    return genres.most_common(1)[0][0] if genres else None
+
+
+def pending_songs(rows):
     ss = st.session_state
+    return [r for r in rows if not ss.assigned[r["uri"]]["resolved"] and r["uri"] not in ss.manual]
 
-    def pending():
-        return [r for r in rows if not ss.assigned[r["uri"]]["resolved"] and r["uri"] not in ss.manual]
 
-    waiting = pending()
+def render_missing(rows):
+    """Offer to look up the artists that still have no genre. Returns where to search, if asked to."""
+    ss = st.session_state
+    waiting = pending_songs(rows)
     # Artists that were already searched without luck aren't worth another request.
     unsearched = {row_artists(row)[0]["key"] for row in waiting if row_artists(row)}
     unsearched = {key for key in unsearched if any(s.key not in ss.genre_state["tried"].get(key, ())
                                                   for s in slow_sources())}
+    search = None
     if unsearched:
         artists = len(unsearched)
         minutes = max(1, math.ceil(artists * 0.6 / 60))
-        with st.container(border=True):
+        with st.container(border=True, key="card_1_missing"):
             text, action = st.columns([3, 1], vertical_alignment="center")
             text.markdown(f"**{plural(len(waiting), 'song')} without genre data.** MusicBrainz may know "
                           f"{'this artist' if artists == 1 else f'these {artists:,} artists'}. "
                           f"Searching takes about {plural(minutes, 'minute')}, or longer when it's busy.")
-            if action.button("Find missing genres", width="stretch",
-                             help="Clicking anything else on the page stops the search. Genres already found are kept."):
-                progress = st.progress(0, text="Searching…")
-                resolve(rows, ss.genre_state, [WikidataGenres()] + slow_sources(), lambda f, t: progress.progress(min(f, 1.0), text=t))
-                progress.empty()
-                ss.assigned = assign(rows, ss.genre_state)
-                left = len(pending())
-                found = len(waiting) - left
-                ss.lookup_summary = ((f"Found a genre for {plural(found, 'song')}. " if found else "No new genres found. ")
-                                     + (f"{plural(left, 'song')} still without one. You can set it by hand in the "
-                                        "Songs tab." if left else "Every song now has a genre."))
-                ss.songs_version += 1  # a new editor, so old edits can't land on other rows
-                st.rerun()
-    if ss.get("lookup_summary"):
+            asked = action.button("Find missing genres", width="stretch",
+                                  help="You can look at the tabs meanwhile. Changing anything stops the search, "
+                                       "and genres already found are kept.")
+            if asked:
+                search = st.empty()
+    if ss.get("lookup_summary") and not search:
         st.info(ss.lookup_summary)
     for source in all_sources():
-        if source.key in ss.genre_state["unavailable"]:
+        if source.key in ss.genre_state["unavailable"] and not search:
             st.warning(f"The {source.label} search didn't finish: {ss.genre_state['unavailable'][source.key]}. "
                        "Genres already found are kept, and you can search again later.")
+    return search
+
+
+def search_missing(rows, place):
+    """Search the slow sources, showing the progress in `place`."""
+    ss = st.session_state
+    before = len(pending_songs(rows))
+    place.progress(0, text="Searching…")
+    resolve(rows, ss.genre_state, [WikidataGenres()] + slow_sources(),
+            lambda f, t: place.progress(min(f, 1.0), text=t))
+    ss.assigned = assign(rows, ss.genre_state)
+    left = len(pending_songs(rows))
+    found = before - left
+    ss.lookup_summary = ((f"Found a genre for {plural(found, 'song')}. " if found else "No new genres found. ")
+                         + (f"{plural(left, 'song')} still without one. You can set it by hand in the "
+                            "Songs tab." if left else "Every song now has a genre."))
+    ss.songs_version += 1  # a new editor, so old edits can't land on other rows
+    st.rerun()
 
 
 def render_playlists_tab(sp, rows, labels):
@@ -269,12 +307,12 @@ def render_playlists_tab(sp, rows, labels):
         mode = st.radio("What to create", [SPLIT, MIX], label_visibility="collapsed")
     with listing:
         st.markdown("#### Genres")
-        for genre in genres:
+        for number, genre in enumerate(genres, 1):
             include, name = f"include_{genre}", f"name_{genre}"
             # Re-assigning keeps the value of a field that is hidden in the other mode.
             ss[include] = ss.get(include, genre != UNCLASSIFIED)
             ss[name] = ss.get(name, f"{main_name} · {genre}"[:100])
-            with st.container(border=True):
+            with st.container(border=True, key=f"card_{number}_genre"):
                 left, right = st.columns([1, 1], vertical_alignment="center")
                 left.checkbox(f"**{genre}** · {plural(len(groups[genre]), 'song')}", key=include)
                 left.progress(len(groups[genre]) / largest)
@@ -395,8 +433,6 @@ def render_sources(rows):
 def render_review(sp):
     ss = st.session_state
     rows = ss.tracks
-    # Worked out on every run, so an interrupted search still shows what it found.
-    ss.assigned = assign(rows, ss.genre_state)
     title, action = st.columns([4, 1], vertical_alignment="center")
     title.markdown("### " + " + ".join(source["name"] for source in ss.sources))
     if action.button("Change playlist", width="stretch"):
@@ -405,9 +441,10 @@ def render_review(sp):
     labels = current_labels(rows)
     artists = {artist["key"] for row in rows for artist in row_artists(row)}
     found = len(set(labels.values()) - {UNCLASSIFIED})
-    st.caption(f"{plural(len(rows), 'song')}, {plural(len(artists), 'artist')}, {plural(found, 'genre')}")
-    render_missing(rows)
-    playlists, songs, stats = st.tabs(["Playlists", "Songs", "Stats"])
+    st.caption(f"{plural(len(rows), 'song')}, {plural(len(artists), 'artist')}, {plural(found, 'genre')}. "
+               "Open **📊 Stats** for charts and facts.")
+    search = render_missing(rows)
+    playlists, songs, stats = st.tabs(["🎵 Playlists", "📝 Songs", "📊 Stats"])
     with playlists:
         render_playlists_tab(sp, rows, labels)
     with songs:
@@ -415,15 +452,20 @@ def render_review(sp):
     with stats:
         render_stats_tab(rows, labels)
     render_sources(rows)
+    if search:  # last, so that every tab is on the page and can be used during the search
+        search_missing(rows, search)
 
 
 def main():
     st.set_page_config(page_title="Genrer", page_icon="🎧", layout="wide")
     st.html(STYLE)
     sp, user = connect_spotify()
+    rows = st.session_state.get("tracks")
+    motion.apply(main_genre(rows) if rows else None)
     render_header(user)
-    if st.session_state.get("tracks"):
-        render_review(sp)
+    if rows:
+        with st.container(key="page_review"):
+            render_review(sp)
     else:
         render_input(sp)
     render_credits()

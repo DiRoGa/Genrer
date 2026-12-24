@@ -115,7 +115,7 @@ def facts(rows, labels):
 # ───────────────────────── Charts ─────────────────────────
 
 def show(chart, height):
-    st.altair_chart(chart.properties(height=height).configure_view(strokeWidth=0)
+    st.altair_chart(chart.properties(height=height).configure(background="transparent").configure_view(strokeWidth=0)
                     .configure_axis(gridColor=GRID, domainColor=GRID, tickColor=GRID, labelColor=MUTED,
                                     titleColor=MUTED, titleFontWeight="normal"), width="stretch")
 
@@ -265,8 +265,8 @@ def render_stats_tab(rows, labels):
         st.markdown("#### Did you know?")
         for start in range(0, len(found), 2):
             pair = found[start:start + 2]
-            for column, (heading, text) in zip(st.columns(len(pair)), pair):
-                with column.container(border=True, height="stretch"):
+            for number, (column, (heading, text)) in enumerate(zip(st.columns(len(pair)), pair), start + 1):
+                with column.container(border=True, height="stretch", key=f"card_{number}_fact"):
                     st.caption(heading)
                     st.markdown(text)
 

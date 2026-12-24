@@ -45,6 +45,7 @@ On Streamlit Community Cloud, add the same keys under *App settings → Secrets*
 | File | What it does |
 |---|---|
 | `main.py` | Interface (Streamlit) |
+| `motion.py` | Animated background and transitions |
 | `stats_tab.py` | Stats tab: facts and charts |
 | `genre_service.py` | Genre families and tag classification |
 | `genre_pipeline.py` | Engine: looks up each artist and splits the songs. Doesn't depend on Spotify |

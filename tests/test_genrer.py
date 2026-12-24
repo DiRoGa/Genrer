@@ -8,11 +8,12 @@ from unittest import mock
 import spotipy
 
 sys.path.insert(0, str(Path(__file__).parents[1]))
+import motion  # noqa: E402
 import musicbrainz_service as mb  # noqa: E402
 import spotify_service as spot  # noqa: E402
 import stats_tab as stats  # noqa: E402
 from genre_pipeline import assign, new_state, resolve, split_by_genre  # noqa: E402
-from genre_service import UNCLASSIFIED, classify_tags, match_family, normalize  # noqa: E402
+from genre_service import GENRES, UNCLASSIFIED, classify_tags, match_family, normalize  # noqa: E402
 from sources_service import Cache, SourceUnavailable  # noqa: E402
 
 
@@ -166,6 +167,11 @@ class Stats(unittest.TestCase):
         self.assertEqual(stats.facts(rows, {rows[0]["uri"]: UNCLASSIFIED}),
                          [("Your artists", "Every artist appears just once.")])
         self.assertEqual((stats.length(125), stats.length(3000), stats.clock(2.999)), ("2 h 5 min", "2 days 2 h", "3:00"))
+
+
+class Motion(unittest.TestCase):
+    def test_every_genre_has_a_mood(self):
+        self.assertEqual(set(motion.MOODS), set(GENRES) - {UNCLASSIFIED})
 
 
 class Spotify(unittest.TestCase):
