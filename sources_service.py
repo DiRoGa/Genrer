@@ -1,9 +1,9 @@
-"""Utilidades HTTP y de caché para fuentes externas, y fuentes opcionales (Deezer, iTunes).
+"""HTTP and cache helpers for external sources, plus the optional sources (Deezer, iTunes).
 
-Una fuente de géneros es cualquier objeto con:
-  key, label, cap          identificador, nombre visible y fiabilidad máxima
-  accepts(artist)          si puede buscar a ese artista
-  lookup(artists)          va devolviendo (artist["key"], [(etiqueta, peso), …]); lista vacía = sin datos
+A genre source is any object with:
+  key, label, cap          identifier, display name and maximum confidence
+  accepts(artist)          whether it can look up that artist
+  lookup(artists)          yields (artist["key"], [(tag, weight), …]); an empty list means no data
 """
 import json
 import os
@@ -14,22 +14,22 @@ import urllib.request
 
 from genre_service import classify_tags, normalize
 
-POS_TTL = 90 * 86400   # resultados con datos
-NEG_TTL = 7 * 86400    # "sin datos": se reintenta pasada una semana
+POS_TTL = 90 * 86400   # results with data
+NEG_TTL = 7 * 86400    # "no data": tried again after a week
 _last = {}
 
 
-def _ua():  # se lee al llamar, para que ya esté cargado el .env
+def _ua():  # read when called, once .env is loaded
     return {"User-Agent": f"Genrer/1.0 ( {os.getenv('MUSICBRAINZ_CONTACT') or 'local genre curation'} )",
             "Accept": "application/json"}
 
 
 class SourceUnavailable(Exception):
-    """La fuente no responde o rechaza peticiones: se deja de consultar en esta pasada."""
+    """The source is down or refusing requests: stop querying it for this run."""
 
 
 class Cache:
-    """Caché JSON en disco. Solo debe usarse con fuentes cuya licencia permite guardar datos."""
+    """JSON cache on disk. Only use it with sources whose license allows storing data."""
 
     def __init__(self, path):
         self.path = path
@@ -39,7 +39,7 @@ class Cache:
             self.data = {}
 
     def get(self, key):
-        """Devuelve (encontrado, valor)."""
+        """Return (found, value)."""
         item = self.data.get(key)
         if not item or time.time() - item["t"] > (POS_TTL if item["v"] else NEG_TTL):
             return False, None
@@ -56,10 +56,10 @@ class Cache:
 
 
 def http_json(url, gap, timeout=20, retries=15):
-    """GET JSON dejando `gap` segundos entre llamadas al mismo host. None si 404.
+    """GET JSON, leaving `gap` seconds between calls to the same host. None on 404.
 
-    Ante 429/503 espera lo que pida Retry-After (mínimo creciente de 1 a 5 s) y reintenta. Hacen falta
-    bastantes intentos: MusicBrainz rechaza peticiones al azar cuando está saturado, sin que sea culpa nuestra.
+    On 429/503 it waits as long as Retry-After asks (at least 1 to 5 s, growing) and tries again. It takes
+    many attempts because MusicBrainz refuses random requests when it is busy, whoever sends them.
     """
     host = urllib.parse.urlparse(url).netloc
     for attempt in range(retries + 1):
@@ -76,29 +76,29 @@ def http_json(url, gap, timeout=20, retries=15):
                 asked = exc.headers.get("Retry-After", "")
                 time.sleep(max(min(attempt + 1, 5), min(int(asked), 60) if asked.isdigit() else 0))
                 continue
-            raise SourceUnavailable(f"HTTP {exc.code}; vuelve a intentarlo en unos minutos") from exc
-        except (OSError, ValueError) as exc:  # red caída, tiempo agotado o respuesta que no es JSON
+            raise SourceUnavailable(f"HTTP {exc.code}; try again in a few minutes") from exc
+        except (OSError, ValueError) as exc:  # network down, timeout or a response that is not JSON
             if attempt < 2:
                 continue
-            raise SourceUnavailable("no responde; comprueba la conexión") from exc
+            raise SourceUnavailable("no response; check your connection") from exc
         finally:
             _last[host] = time.monotonic()
 
 
 class DeezerGenres:
-    """Género del álbum, localizado por ISRC. Opcional: ver «Fuentes opcionales» en el README."""
+    """Album genre, found by ISRC. Optional: see "Optional sources" in the README."""
     key, label, cap = "deezer", "Deezer", 80
 
     def __init__(self):
         self.albums = {}
 
     def accepts(self, artist):
-        return any(row.get("ISRC") for row in artist["tracks"])
+        return any(row.get("isrc") for row in artist["tracks"])
 
     def _track_tags(self, isrc):
         track = http_json(f"https://api.deezer.com/track/isrc:{isrc}", 0.12) or {}
         if track.get("error", {}).get("code") == 4:
-            raise SourceUnavailable("cuota superada")
+            raise SourceUnavailable("quota exceeded")
         album_id = (track.get("album") or {}).get("id")
         if not album_id:
             return []
@@ -111,7 +111,7 @@ class DeezerGenres:
     def lookup(self, artists):
         for artist in artists:
             merged = []
-            for isrc in [r["ISRC"] for r in artist["tracks"] if r.get("ISRC")][:3]:
+            for isrc in [r["isrc"] for r in artist["tracks"] if r.get("isrc")][:3]:
                 merged += self._track_tags(isrc)
                 if classify_tags(merged):
                     break
@@ -119,7 +119,7 @@ class DeezerGenres:
 
 
 class ItunesGenres:
-    """Género principal del artista en iTunes. Opcional: ver «Fuentes opcionales» en el README."""
+    """Main genre of the artist on iTunes. Optional: see "Optional sources" in the README."""
     key, label, cap = "itunes", "iTunes", 70
 
     def accepts(self, artist):
@@ -136,6 +136,6 @@ class ItunesGenres:
 
 
 def optional_sources():
-    """Fuentes activadas a mano con GENRER_EXTRA_SOURCES="deezer,itunes"."""
+    """Sources turned on by hand with GENRER_EXTRA_SOURCES="deezer,itunes"."""
     enabled = {s.strip().lower() for s in os.getenv("GENRER_EXTRA_SOURCES", "").split(",")}
     return [source() for source in (DeezerGenres, ItunesGenres) if source.key in enabled]

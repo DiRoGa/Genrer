@@ -1,4 +1,4 @@
-"""Pruebas sin red: python -m unittest discover tests"""
+"""Offline tests: python -m unittest discover tests"""
 import sys
 import tempfile
 import unittest
@@ -16,8 +16,8 @@ from sources_service import Cache, SourceUnavailable  # noqa: E402
 
 
 def row(n, artist, isrc="", artist_id=None):
-    return {"uri": f"spotify:track:{n}", "Canción": f"Canción {n}", "Artistas": artist, "ISRC": isrc,
-            "Artist List": [{"id": artist_id or artist, "name": artist}], "Fuente": "Mi lista"}
+    return {"uri": f"spotify:track:{n}", "title": f"Song {n}", "artists": artist, "isrc": isrc,
+            "artist_list": [{"id": artist_id or artist, "name": artist}], "source": "My list"}
 
 
 class FakeSource:
@@ -32,19 +32,19 @@ class FakeSource:
     def lookup(self, artists):
         for n, artist in enumerate(artists):
             if n == self.fail_after:
-                raise SourceUnavailable("límite")
+                raise SourceUnavailable("limit")
             self.asked.append(artist["name"])
             yield artist["key"], self.tags.get(artist["name"], [])
 
 
 class Genres(unittest.TestCase):
     def test_most_specific_term_wins(self):
-        self.assertEqual(match_family("latin trap")[0], "Música Latina")
+        self.assertEqual(match_family("latin trap")[0], "Latin")
         self.assertEqual(match_family("indie pop")[0], "Pop")
         self.assertIsNone(match_family("seen live"))
 
     def test_weighted_vote(self):
-        self.assertEqual(classify_tags([("rock", 5), ("pop", 1)])["family"], "Rock y Metal")
+        self.assertEqual(classify_tags([("rock", 5), ("pop", 1)])["family"], "Rock & Metal")
         self.assertIsNone(classify_tags([]))
 
     def test_normalize_keeps_other_alphabets(self):
@@ -59,11 +59,11 @@ class Pipeline(unittest.TestCase):
         state = new_state()
         source = FakeSource({"A": [("rock", 1)], "B": [("salsa", 1)]})
         resolve(self.rows, state, [source])
-        self.assertEqual(source.asked, ["A", "B", "C"])  # cada artista una sola vez
+        self.assertEqual(source.asked, ["A", "B", "C"])  # each artist only once
         labels = {uri: x["label"] for uri, x in assign(self.rows, state).items()}
         self.assertEqual(split_by_genre(self.rows, labels), {
-            "Rock y Metal": ["spotify:track:1", "spotify:track:3"],
-            "Música Latina": ["spotify:track:2"], UNCLASSIFIED: ["spotify:track:4"]})
+            "Rock & Metal": ["spotify:track:1", "spotify:track:3"],
+            "Latin": ["spotify:track:2"], UNCLASSIFIED: ["spotify:track:4"]})
 
     def test_interrupted_source_can_resume(self):
         state = new_state()
@@ -113,13 +113,13 @@ class Spotify(unittest.TestCase):
     def test_fetch_reads_both_fields_and_skips_the_rest(self):
         track = {"uri": "spotify:track:1", "name": "x", "artists": [{"id": "a", "name": "A"}]}
         sp = mock.Mock()
-        sp.playlist.return_value = {"name": "Lista"}
+        sp.playlist.return_value = {"name": "List"}
         sp.playlist_items.return_value = {"total": 5, "next": "url", "items": [
             {"item": track}, {"track": track}, {"item": None}, {"item": {"uri": "spotify:local:x"}}]}
         sp.next.return_value = {"next": None, "items": [{"track": {**track, "uri": "spotify:track:2"}}]}
         rows, sources = spot.fetch_playlists(sp, ["id"])
         self.assertEqual([r["uri"] for r in rows], ["spotify:track:1", "spotify:track:2"])
-        self.assertEqual(sources, [{"name": "Lista", "total": 5}])
+        self.assertEqual(sources, [{"name": "List", "total": 5}])
 
     def test_create_in_chunks_and_report_failure(self):
         sp = mock.Mock()

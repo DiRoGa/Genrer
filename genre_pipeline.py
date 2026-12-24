@@ -1,7 +1,7 @@
-"""Motor de géneros: resuelve cada ARTISTA una vez y propaga su género a todas sus canciones.
+"""Genre engine: resolves each ARTIST once and applies the result to all of their songs.
 
-No depende de Spotify ni de la interfaz. Recibe canciones como diccionarios y una lista de fuentes
-(ver la descripción de una fuente en sources_service.py).
+It doesn't depend on Spotify or on the interface. It takes songs as dictionaries and a list of
+sources (sources_service.py describes what a source is).
 """
 from collections import Counter
 
@@ -14,9 +14,9 @@ def new_state():
 
 
 def row_artists(row):
-    """Lista de {key, id, name} de una canción, en orden (el primero es el principal)."""
-    listed = row.get("Artist List") or [{"id": None, "name": n.strip()}
-                                        for n in row.get("Artistas", "").split(",") if n.strip()]
+    """List of {key, id, name} for a song, in order (the first one is the main artist)."""
+    listed = row.get("artist_list") or [{"id": None, "name": n.strip()}
+                                        for n in row.get("artists", "").split(",") if n.strip()]
     return [{"id": a.get("id"), "name": a["name"], "key": a.get("id") or "name:" + normalize(a["name"])}
             for a in listed if a.get("name")]
 
@@ -33,16 +33,16 @@ def collect_artists(rows):
 
 
 def resolve(rows, state, sources, progress=None):
-    """Consulta `sources` en orden para los artistas aún sin género. `progress(fracción, texto)`."""
+    """Query `sources` in order for the artists that have no genre yet. `progress(fraction, text)`."""
     artists = collect_artists(rows)
     for number, source in enumerate(sources):
-        state["unavailable"].pop(source.key, None)  # reintentar: los límites suelen ser temporales
+        state["unavailable"].pop(source.key, None)  # try again: limits are usually temporary
         todo = [a for key, a in artists.items() if key not in state["results"]
                 and source.key not in state["tried"].get(key, ()) and source.accepts(a)]
         if not todo:
             continue
         if progress:
-            progress(number / len(sources), f"{source.label}: consultando {len(todo)} artistas…")
+            progress(number / len(sources), f"{source.label}: searching {len(todo)} artists…")
         try:
             for done, (key, tags) in enumerate(source.lookup(todo), 1):
                 state["tried"].setdefault(key, []).append(source.key)
@@ -54,15 +54,15 @@ def resolve(rows, state, sources, progress=None):
                     state["unmapped"].update(t for t, _ in tags if not match_family(t))
                 if progress:
                     progress((number + done / len(todo)) / len(sources),
-                             f"{source.label}: {done}/{len(todo)} artistas")
+                             f"{source.label}: {done} of {len(todo)} artists")
         except SourceUnavailable as exc:
             state["unavailable"][source.key] = str(exc)
-        except Exception as exc:  # un fallo de una fuente no debe impedir usar las demás
-            state["unavailable"][source.key] = f"error inesperado ({exc})"
+        except Exception as exc:  # one failing source must not block the others
+            state["unavailable"][source.key] = f"unexpected error ({exc})"
 
 
 def assign(rows, state):
-    """Género, fiabilidad, evidencia y fuente de cada canción a partir de los resultados por artista."""
+    """Genre, confidence, evidence and source of each song, based on the results per artist."""
     out = {}
     for row in rows:
         chosen = next(((state["results"][a["key"]], pos, a) for pos, a in enumerate(row_artists(row))
@@ -71,19 +71,19 @@ def assign(rows, state):
             rec, pos, artist = chosen
             evidence = f"{rec['source']}: {rec['tag']}"
             if pos:
-                evidence += f" (colaborador {artist['name']})"
+                evidence += f" (featured artist {artist['name']})"
             out[row["uri"]] = {"label": rec["family"], "confidence": rec["confidence"] - (10 if pos else 0),
                                "evidence": evidence, "tags": ", ".join(rec["tags"]),
                                "source": rec["source"], "resolved": True}
         else:
-            family, evidence, confidence = classify_track(row["Canción"], row["Artistas"], row["Fuente"])
+            family, evidence, confidence = classify_track(row["title"], row["artists"], row["source"])
             out[row["uri"]] = {"label": family, "confidence": confidence, "evidence": evidence,
-                               "tags": "", "source": "Sin datos", "resolved": False}
+                               "tags": "", "source": "No data", "resolved": False}
     return out
 
 
 def split_by_genre(rows, labels):
-    """{género: [uri, …]} en el orden de la playlist original, sin repetidas ni géneros vacíos."""
+    """{genre: [uri, …]} in the original playlist order, without duplicates or empty genres."""
     groups = {genre: {} for genre in GENRES}
     for row in rows:
         groups[labels[row["uri"]]][row["uri"]] = None

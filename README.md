@@ -1,72 +1,72 @@
 # Genrer
 
-Divide una playlist grande de Spotify en subplaylists por género.
+Split a big Spotify playlist into one playlist per genre.
 
-1. Entra con Spotify y elige una de tus playlists, o pega un enlace.
-2. Genrer asigna un género a cada artista. «Buscar géneros» consulta MusicBrainz para los que falten.
-3. Corrige lo que quieras en la pestaña «Canciones».
-4. Crea una playlist por cada género, o una sola mezcla con los que elijas.
+1. Sign in with Spotify and choose one of your playlists, or paste a link.
+2. Genrer gives each artist a genre. "Find missing genres" asks MusicBrainz about the rest.
+3. Correct anything you like in the Songs tab.
+4. Create one playlist per genre, or a single playlist with the genres you pick.
 
-La playlist original no se modifica.
+Your original playlist isn't changed.
 
-## Instalación
+## Setup
 
-Necesitas Python 3.11 o posterior y una cuenta de Spotify Premium. Cada persona usa su propia app de Spotify.
+You need Python 3.11 or later and a Spotify Premium account. Everyone uses their own Spotify app.
 
-1. En el [panel de Spotify for Developers](https://developer.spotify.com/dashboard) crea una app con la **Web API** y esta Redirect URI, tal cual:
+1. In the [Spotify for Developers dashboard](https://developer.spotify.com/dashboard), create an app with the **Web API** and exactly this redirect URI:
 
    ```
    http://127.0.0.1:8501
    ```
 
-   Spotify no admite `localhost`.
-2. Descarga el proyecto e instala las dependencias:
+   Spotify doesn't accept `localhost`.
+2. Download the project and install its dependencies:
 
    ```bash
    git clone https://github.com/DiRoGa/Genrer.git
    cd Genrer
    python -m venv venv
-   venv\Scripts\activate        # en macOS o Linux: source venv/bin/activate
+   venv\Scripts\activate        # on macOS or Linux: source venv/bin/activate
    pip install -r requirements.txt
    ```
-3. Copia `.env.example` como `.env` y pon el Client ID y el Client Secret de tu app.
-4. Arráncala y abre <http://127.0.0.1:8501>:
+3. Copy `.env.example` to `.env` and add your app's client ID and client secret.
+4. Start it and open <http://127.0.0.1:8501>:
 
    ```bash
    streamlit run main.py
    ```
 
-Las apps nuevas empiezan en el nivel Personal de Spotify: uso no comercial, para ti y hasta cinco personas más, que debes añadir en **User Management**.
+New apps start on Spotify's Personal tier: non-commercial use, for you and up to five other people, who you need to add under **User Management**.
 
-En Streamlit Community Cloud, pon las mismas claves en *App settings → Secrets* y usa la URL de tu app como Redirect URI.
+On Streamlit Community Cloud, add the same keys under *App settings → Secrets* and use your app's URL as the redirect URI.
 
-## Cómo está hecho
+## How it's built
 
-| Archivo | Qué hace |
+| File | What it does |
 |---|---|
-| `main.py` | Interfaz (Streamlit) |
-| `genre_service.py` | Familias de géneros y clasificación de etiquetas |
-| `genre_pipeline.py` | Motor: consulta las fuentes por artista y reparte las canciones. No depende de Spotify |
-| `musicbrainz_service.py` | Géneros de MusicBrainz, consultados por lotes |
-| `sources_service.py` | Peticiones, caché y fuentes opcionales |
-| `spotify_service.py` | Lectura y creación de playlists, y géneros de Spotify |
+| `main.py` | Interface (Streamlit) |
+| `genre_service.py` | Genre families and tag classification |
+| `genre_pipeline.py` | Engine: looks up each artist and splits the songs. Doesn't depend on Spotify |
+| `musicbrainz_service.py` | Genres from MusicBrainz, looked up in batches |
+| `sources_service.py` | Requests, cache and optional sources |
+| `spotify_service.py` | Reading and creating playlists, and genres from Spotify |
 
-Para cambiar los géneros, edita `FAMILIES` en `genre_service.py`. La clasificación usa reglas, no modelos de IA.
+To change the genres, edit `FAMILIES` in `genre_service.py`. Classification uses rules, not AI models.
 
-Pruebas, sin conexión: `python -m unittest discover tests`
+Offline tests: `python -m unittest discover tests`
 
-## Límites conocidos
+## Known limits
 
-- El género es del artista, no de cada canción.
-- Las playlists creadas por Spotify no se pueden leer con su API. Copia sus canciones a una tuya.
-- MusicBrainz rechaza peticiones cuando está saturado. Genrer reintenta y, si no basta, puedes repetir la búsqueda sin perder lo encontrado.
+- Genres belong to the artist, not to each song.
+- Playlists made by Spotify can't be read through its API. Copy the songs to a playlist of your own.
+- MusicBrainz refuses requests when it's busy. Genrer retries, and if that isn't enough you can run the search again without losing what it found.
 
-### Fuentes opcionales
+### Optional sources
 
-Deezer e iTunes están desactivadas. Los [términos de Deezer](https://developers.deezer.com/termsofuse) exigen su aprobación y Apple limita su [API de búsqueda](https://performance-partners.apple.com/search-api) a promocionar su tienda. Si tu uso lo permite, actívalas en `.env` con `GENRER_EXTRA_SOURCES=deezer,itunes`.
+Deezer and iTunes are off. [Deezer's terms](https://developers.deezer.com/termsofuse) require its approval, and Apple limits its [search API](https://performance-partners.apple.com/search-api) to promoting its store. If your use allows it, turn them on in `.env` with `GENRER_EXTRA_SOURCES=deezer,itunes`.
 
-## Datos y licencia
+## Data and license
 
-El código tiene licencia MIT. Las etiquetas de género de [MusicBrainz](https://musicbrainz.org) son [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), solo para uso no comercial. Consulta también la [política de privacidad](PRIVACY.md) y las [normas de Spotify](https://developer.spotify.com/policy).
+The code is under the MIT license. Genre tags from [MusicBrainz](https://musicbrainz.org) are [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), for non-commercial use only. See also the [privacy policy](PRIVACY.md) and [Spotify's developer policy](https://developer.spotify.com/policy).
 
-Genrer no está afiliada a Spotify.
+Genrer is not affiliated with Spotify.

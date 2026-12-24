@@ -1,15 +1,15 @@
-# Privacidad
+# Privacy
 
-Genrer se ejecuta en el equipo o servidor de quien la instala. No hay un servidor central ni analítica propia.
+Genrer runs on the computer or server of whoever installs it. It has no central server and no analytics of its own.
 
-**Qué lee de Spotify:** tu nombre e identificador de usuario, la lista de tus playlists y las canciones de las que elijas analizar.
+**What it reads from Spotify:** your user name and ID, the list of your playlists, and the songs in the ones you choose to analyze.
 
-**Para qué:** para proponer un género a cada canción y crear las playlists que pidas. No modifica ni borra las que ya tienes.
+**Why:** to suggest a genre for each song and create the playlists you ask for. It doesn't change or delete your existing playlists.
 
-**Qué se guarda:** los datos de Spotify y el permiso de acceso solo están en memoria durante la sesión. En disco se guardan únicamente datos de MusicBrainz (identificadores de grabaciones y artistas, y sus etiquetas).
+**What it stores:** Spotify data and your access token stay in memory for the session only. The only data written to disk comes from MusicBrainz: recording and artist identifiers, and their tags.
 
-**Qué se envía a otros servicios:** al pulsar «Buscar géneros», el nombre de los artistas sin género y el código ISRC de algunas de sus canciones se envían a MusicBrainz, y también a Deezer o iTunes si quien instaló la app los ha activado. No se envía ningún dato que te identifique como usuario de Spotify.
+**What it sends to other services:** when you select "Find missing genres", the names of the artists without a genre and the ISRC codes of some of their songs are sent to MusicBrainz. They also go to Deezer or iTunes if whoever installed the app has turned them on. Nothing that identifies you as a Spotify user is sent.
 
-**Cómo borrar tus datos:** pulsa «Desconectar» o cierra la pestaña. Para retirar el permiso, quita Genrer en [tu cuenta de Spotify](https://www.spotify.com/account/apps/).
+**How to delete your data:** select "Disconnect" or close the tab. To withdraw access, remove Genrer in [your Spotify account](https://www.spotify.com/account/apps/).
 
-Genrer no está afiliada a Spotify, MusicBrainz, Deezer ni Apple.
+Genrer is not affiliated with Spotify, MusicBrainz, Deezer or Apple.

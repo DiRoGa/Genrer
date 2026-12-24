@@ -1,4 +1,4 @@
-"""Operaciones con la API de Spotify, aisladas de la interfaz y del motor de géneros."""
+"""Spotify API operations, isolated from the interface and the genre engine."""
 
 import re
 import time
@@ -9,16 +9,16 @@ import spotipy
 
 SCOPES = ("playlist-read-private playlist-read-collaborative "
           "playlist-modify-private playlist-modify-public")
-MAX_WAIT = 30  # segundos; si Spotify pide esperar más, se avisa en vez de bloquear la app
+MAX_WAIT = 30  # seconds; if Spotify asks for a longer wait, report it instead of blocking the app
 
 
 def make_client(access_token):
-    # Con una sesión propia spotipy no aplica sus reintentos, que pueden dormir horas ante un 429.
+    # With our own session, spotipy skips its built-in retries, which can sleep for hours on a 429.
     return spotipy.Spotify(auth=access_token, requests_session=requests.Session(), requests_timeout=20)
 
 
 def _call(fn, *args, **kwargs):
-    """Llama a la API y reintenta los límites de ritmo cortos (un 429 no llega a ejecutar la operación)."""
+    """Call the API and retry short rate limits (a 429 means the operation was not carried out)."""
     for attempt in range(3):
         try:
             return fn(*args, **kwargs)
@@ -39,17 +39,17 @@ def parse_playlist_id(value):
             value = parts[-1]
     value = value.split("?")[0]
     if not re.fullmatch(r"[A-Za-z0-9]+", value):
-        raise ValueError(f"URL o ID de playlist no válido: {value}")
+        raise ValueError(f"This isn't a Spotify playlist link: {value}")
     return value
 
 
 def list_my_playlists(sp):
-    """Playlists del usuario (propias y seguidas), sin las editoriales de Spotify, que la API no deja leer."""
+    """The user's playlists (own and followed), minus Spotify's editorial ones, which the API won't read."""
     out, page = [], _call(sp.current_user_playlists, limit=50)
     while page:
         for playlist in page.get("items") or []:
             if playlist and (playlist.get("owner") or {}).get("id") != "spotify":
-                out.append({"id": playlist["id"], "name": playlist.get("name") or "Sin nombre"})
+                out.append({"id": playlist["id"], "name": playlist.get("name") or "Untitled"})
         page = _call(sp.next, page) if page.get("next") else None
     return out
 
@@ -57,18 +57,18 @@ def list_my_playlists(sp):
 def _track_row(track, source_name):
     artists = [a for a in track.get("artists") or [] if a.get("name")]
     album = track.get("album") or {}
-    return {"uri": track["uri"], "Canción": track.get("name") or "Sin título",
-            "Artistas": ", ".join(a["name"] for a in artists),
-            "Artist List": [{"id": a.get("id"), "name": a["name"]} for a in artists],
-            "Duración (min)": (track.get("duration_ms") or 0) / 60000,
-            "Año": (album.get("release_date") or "")[:4],
-            "ISRC": (track.get("external_ids") or {}).get("isrc", ""),
-            "Enlace": (track.get("external_urls") or {}).get("spotify", ""),
-            "Fuente": source_name}
+    return {"uri": track["uri"], "title": track.get("name") or "Untitled",
+            "artists": ", ".join(a["name"] for a in artists),
+            "artist_list": [{"id": a.get("id"), "name": a["name"]} for a in artists],
+            "minutes": (track.get("duration_ms") or 0) / 60000,
+            "year": (album.get("release_date") or "")[:4],
+            "isrc": (track.get("external_ids") or {}).get("isrc", ""),
+            "url": (track.get("external_urls") or {}).get("spotify", ""),
+            "source": source_name}
 
 
 def fetch_playlists(sp, playlist_ids, progress=None):
-    """Lee las playlists completas. Devuelve canciones únicas y un resumen de cada playlist."""
+    """Read whole playlists. Return the unique songs and a summary of each playlist."""
     by_uri, sources = {}, []
     for index, playlist_id in enumerate(playlist_ids):
         name = _call(sp.playlist, playlist_id, fields="id,name").get("name") or playlist_id
@@ -76,7 +76,7 @@ def fetch_playlists(sp, playlist_ids, progress=None):
         sources.append({"name": name, "total": page.get("total", 0)})
         while page:
             for entry in page.get("items") or []:
-                # "item" es el campo actual; "track" es el antiguo, ya obsoleto.
+                # "item" is the current field; "track" is the deprecated one.
                 track = entry.get("item") or entry.get("track") or {}
                 uri = track.get("uri") or ""
                 if uri.startswith("spotify:track:") and uri not in by_uri:
@@ -88,9 +88,9 @@ def fetch_playlists(sp, playlist_ids, progress=None):
 
 
 def create_playlists(sp, specs, public, description):
-    """Crea una playlist por cada {"name", "uris"} y va devolviendo el resultado de cada una.
+    """Create a playlist for each {"name", "uris"} and yield the result of each one.
 
-    Se detiene en el primer error, que se devuelve en "error" junto a lo que sí se llegó a crear.
+    It stops at the first error, which is returned in "error" along with whatever was created.
     """
     for spec in specs:
         result = {"spec": spec, "url": None, "added": 0, "error": None}
@@ -110,7 +110,7 @@ def create_playlists(sp, specs, public, description):
 
 
 class SpotifyGenres:
-    """Géneros de artista según Spotify. Solo viven en la sesión: sus términos no permiten guardarlos."""
+    """Artist genres from Spotify. They only live in the session: Spotify's terms don't allow storing them."""
     key, label, cap = "spotify", "Spotify", 95
 
     def __init__(self, sp):

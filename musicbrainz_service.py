@@ -1,7 +1,7 @@
-"""MusicBrainz: géneros a nivel de ARTISTA (las grabaciones casi nunca llevan etiquetas).
+"""MusicBrainz: genres at ARTIST level (recordings are rarely tagged).
 
-Permite ~1 petición por segundo, así que se consulta por lotes: una petición traduce los ISRC de
-muchos artistas a su identificador (MBID) y otra trae las etiquetas de todos ellos.
+It allows about 1 request per second, so lookups are batched: one request turns the ISRCs of many
+artists into their identifiers (MBIDs), and another one fetches the tags of all of them.
 """
 import re
 import urllib.parse
@@ -12,7 +12,7 @@ from sources_service import Cache, http_json
 
 API = "https://musicbrainz.org/ws/2"
 GAP = 1.1
-BATCH = 20               # artistas por lote
+BATCH = 20               # artists per batch
 ISRCS_PER_ARTIST = 2
 CACHE_FILE = Path(__file__).with_name(".musicbrainz_cache.json")
 
@@ -54,11 +54,11 @@ class MusicBrainzGenres:
                 yield artist["key"], tags.get(ids[artist["key"]], [])
 
     def _ids_by_isrc(self, artists):
-        """{clave de artista: MBID}. El ISRC identifica la grabación, así que no confunde homónimos."""
+        """{artist key: MBID}. An ISRC identifies the recording, so namesakes are not mixed up."""
         wanted = {}
         for artist in artists:
-            isrcs = [(r["ISRC"].upper(), r) for r in artist["tracks"]
-                     if re.fullmatch(r"[A-Za-z0-9]{12}", r.get("ISRC") or "")]
+            isrcs = [(r["isrc"].upper(), r) for r in artist["tracks"]
+                     if re.fullmatch(r"[A-Za-z0-9]{12}", r.get("isrc") or "")]
             wanted[artist["key"]] = isrcs[:ISRCS_PER_ARTIST]
         credits, missing = {}, []
         for isrc in dict.fromkeys(i for pairs in wanted.values() for i, _ in pairs):
@@ -84,8 +84,8 @@ class MusicBrainzGenres:
                 credit = credits.get(isrc) or []
                 match = next((mbid for mbid, name, credited in credit
                               if target in (normalize(name), normalize(credited))), None)
-                # Un solo artista en ambos lados: es el mismo aunque el nombre se escriba distinto.
-                if not match and len(credit) == 1 and len(row.get("Artist List") or []) == 1:
+                # A single artist on both sides: it is the same one, even if the name is spelled differently.
+                if not match and len(credit) == 1 and len(row.get("artist_list") or []) == 1:
                     match = credit[0][0]
                 if match:
                     ids[artist["key"]] = match
@@ -93,7 +93,7 @@ class MusicBrainzGenres:
         return ids
 
     def _id_by_name(self, name):
-        """Búsqueda por nombre exacto. Si hay homónimos que no se pueden distinguir, no adivina."""
+        """Search by exact name. If there are namesakes that can't be told apart, don't guess."""
         target = normalize(name)
         hit, value = self.cache.get(f"name:{target}")
         if hit:

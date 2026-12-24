@@ -1,25 +1,25 @@
-"""Normalización de géneros y votación ponderada de etiquetas."""
+"""Genre families and weighted voting over tags."""
 import re
 import unicodedata
 from collections import defaultdict
 from functools import lru_cache
 
-UNCLASSIFIED = "Sin clasificar"
+UNCLASSIFIED = "Unclassified"
 
-# Cada término solo debe aparecer en UNA familia. Cuando una etiqueta casa con
-# varios términos gana el más específico (el más largo), salvo los términos
-# "débiles" de WEAK, que solo actúan si no hay nada más concreto.
+# Each term must appear in only ONE family. When a tag matches several terms, the most
+# specific (longest) one wins. The exception is the terms in WEAK, which only count when
+# nothing more specific matches. Some terms are in Spanish because the sources' tags are too.
 FAMILIES = {
-    "Música Electrónica": (
+    "Electronic": (
         "electronic", "electronica", "electro", "house", "deep house", "tech house", "techno", "tekno",
         "trance", "psytrance", "goa trance", "drum and bass", "drum & bass", "dnb", "jungle", "dubstep",
         "brostep", "edm", "synthwave", "retrowave", "vaporwave", "ambient", "idm", "rave", "breakbeat",
         "breakcore", "gabber", "happy hardcore", "hardcore techno", "hardstyle", "dance", "electro swing",
         "trip hop", "downtempo", "chillout", "chillwave", "big beat", "uk garage", "future bass", "eurodance"),
-    "Hip-Hop y Rap": (
+    "Hip-Hop & Rap": (
         "hip hop", "hiphop", "rap", "trap", "drill", "grime", "phonk", "boom bap", "gangsta rap",
         "emo rap", "lofi", "lo fi"),
-    "Rock y Metal": (
+    "Rock & Metal": (
         "rock", "rock and roll", "metal", "heavy metal", "nu metal", "metalcore", "thrash", "punk",
         "post punk", "post hardcore", "hardcore punk", "grunge", "emo", "shoegaze", "post rock",
         "hard rock", "indie", "indie rock", "alternative", "alternativo", "britpop", "new wave",
@@ -28,27 +28,27 @@ FAMILIES = {
         "pop", "hyperpop", "synthpop", "synth pop", "electropop", "k pop", "j pop", "c pop", "dance pop",
         "indie pop", "dream pop", "teen pop", "art pop", "bedroom pop", "power pop", "europop", "disco",
         "city pop", "bubblegum"),
-    "R&B, Soul y Funk": (
+    "R&B, Soul & Funk": (
         "r&b", "rnb", "r and b", "rhythm and blues", "soul", "funk", "motown", "neo soul", "quiet storm",
         "alternative r&b", "contemporary r&b"),
     "Jazz": ("jazz", "bebop", "swing", "big band", "acid jazz"),
-    "Clásica": ("classical", "clasica", "baroque", "opera", "orchestral", "symphony", "chamber music",
-                "neoclassical", "contemporary classical"),
-    "Música Latina": (
+    "Classical": ("classical", "clasica", "baroque", "opera", "orchestral", "symphony", "chamber music",
+                  "neoclassical", "contemporary classical"),
+    "Latin": (
         "latin", "latino", "latina", "musica latina", "reggaeton", "urbano", "urbano latino", "latin trap",
         "trap latino", "latin pop", "pop latino", "salsa", "bachata", "cumbia", "flamenco", "tango",
         "merengue", "cuarteto", "dembow", "corrido", "corridos tumbados", "regional mexican", "mariachi",
         "norteno", "ranchera", "vallenato", "bolero", "rumba", "rock en espanol"),
-    "Country y Folk": (
+    "Country & Folk": (
         "country", "folk", "bluegrass", "americana", "celtic", "singer songwriter", "indie folk",
         "alternative country", "honky tonk"),
-    "Reggae y Ska": ("reggae", "dancehall", "ska", "ska punk", "dub", "roots reggae", "ragga"),
+    "Reggae & Ska": ("reggae", "dancehall", "ska", "ska punk", "dub", "roots reggae", "ragga"),
     "Blues": ("blues",),
-    "Música del Mundo": (
+    "World": (
         "afrobeat", "afrobeats", "afropop", "amapiano", "world", "world music", "worldbeat", "bhangra",
         "klezmer", "african music", "asian music", "indian music", "brazilian", "mpb", "samba", "bossa nova",
         "forro", "sertanejo", "fado", "bollywood"),
-    "Bandas sonoras": (
+    "Soundtracks": (
         "soundtrack", "film score", "original score", "movie soundtrack", "musical", "video game music",
         "films games", "ost", "anime"),
 }
@@ -57,7 +57,7 @@ WEAK = {"alternative", "alternativo", "indie", "dance", "world", "urbano"}
 
 
 def normalize(value):
-    # Quita acentos pero conserva otros alfabetos: si no, dos nombres en japonés quedarían iguales (vacíos).
+    # Strip accents but keep other alphabets: otherwise all Japanese names would end up equal (empty).
     text = "".join(c for c in unicodedata.normalize("NFKD", str(value)) if not unicodedata.combining(c)).casefold()
     text = re.sub(r"[-_/.]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
@@ -114,5 +114,5 @@ def classify_track(title, artists, source=""):
     """
     hit = match_family(source) if source else None
     if hit:
-        return hit[0], f"Contexto de playlist ({hit[1]})", 20
-    return UNCLASSIFIED, "Sin indicios", 0
+        return hit[0], f"Playlist name ({hit[1]})", 20
+    return UNCLASSIFIED, "No data found", 0
