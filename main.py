@@ -6,6 +6,7 @@ import re
 from collections import Counter
 from pathlib import Path
 
+import altair as alt
 import pandas as pd
 import requests
 import spotipy
@@ -20,6 +21,7 @@ from musicbrainz_service import MusicBrainzGenres
 from sources_service import optional_sources
 from spotify_service import (SCOPES, SpotifyGenres, create_playlists, fetch_playlists, list_my_playlists,
                              make_client, parse_playlist_id)
+from wikidata_service import WikidataGenres
 
 load_dotenv()
 
@@ -128,16 +130,21 @@ def render_header(user):
 
 def render_credits():
     st.divider()
-    st.caption("Songs and playlists from [Spotify](https://open.spotify.com). Genres from Spotify and "
-               "[MusicBrainz](https://musicbrainz.org) "
+    st.caption("Songs and playlists from [Spotify](https://open.spotify.com). Genres from Spotify, "
+               "[Wikidata](https://www.wikidata.org) and [MusicBrainz](https://musicbrainz.org) "
                "([CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/)).")
 
 
 # ───────────────────────── Choosing a playlist ─────────────────────────
 
 def slow_sources():
-    """External sources, only queried on demand."""
+    """Sources that take a while, only queried on demand."""
     return [MusicBrainzGenres()] + optional_sources()
+
+
+def all_sources(sp=None):
+    """Quick sources, queried on every analysis, followed by the slow ones."""
+    return [SpotifyGenres(sp), WikidataGenres()] + slow_sources()
 
 
 def forget_analysis():
@@ -155,11 +162,11 @@ def analyze(sp, ids):
         st.warning("There are no Spotify songs in that selection.")
         return False
     state = new_state()
-    resolve(rows, state, [SpotifyGenres(sp)], lambda f, t: progress.progress(0.5 + 0.5 * f, text=t))
+    resolve(rows, state, [SpotifyGenres(sp), WikidataGenres()], lambda f, t: progress.progress(0.5 + 0.5 * f, text=t))
     progress.empty()
     forget_analysis()
     st.session_state.update(tracks=rows, sources=sources, genre_state=state, manual={}, created=[],
-                            songs_version=0, assigned=assign(rows, state))
+                            songs_version=0)
     return True
 
 
@@ -228,24 +235,26 @@ def render_missing(rows):
             text, action = st.columns([3, 1], vertical_alignment="center")
             text.markdown(f"**{plural(len(waiting), 'song')} without genre data.** MusicBrainz may know "
                           f"{'this artist' if artists == 1 else f'these {artists:,} artists'}. "
-                          f"Searching usually takes about {plural(minutes, 'minute')}.")
+                          f"Searching takes about {plural(minutes, 'minute')}, or longer when it's busy.")
             if action.button("Find missing genres", width="stretch",
-                             help="If the search is interrupted, run it again: genres already found are kept."):
+                             help="Clicking anything else on the page stops the search. Genres already found are kept."):
                 progress = st.progress(0, text="Searching…")
-                resolve(rows, ss.genre_state, slow_sources(), lambda f, t: progress.progress(min(f, 1.0), text=t))
+                resolve(rows, ss.genre_state, [WikidataGenres()] + slow_sources(), lambda f, t: progress.progress(min(f, 1.0), text=t))
                 progress.empty()
                 ss.assigned = assign(rows, ss.genre_state)
                 left = len(pending())
-                ss.lookup_summary = (f"Found a genre for {plural(len(waiting) - left, 'song')}. "
-                                     + (f"{plural(left, 'song')} still without data; you can set the genre by hand "
-                                        "in the Songs tab." if left else "Every song now has a genre."))
+                found = len(waiting) - left
+                ss.lookup_summary = ((f"Found a genre for {plural(found, 'song')}. " if found else "No new genres found. ")
+                                     + (f"{plural(left, 'song')} still without one. You can set it by hand in the "
+                                        "Songs tab." if left else "Every song now has a genre."))
                 ss.songs_version += 1  # a new editor, so old edits can't land on other rows
                 st.rerun()
     if ss.get("lookup_summary"):
         st.info(ss.lookup_summary)
-    for source in [SpotifyGenres(None)] + slow_sources():
+    for source in all_sources():
         if source.key in ss.genre_state["unavailable"]:
-            st.warning(f"{source.label} isn't available: {ss.genre_state['unavailable'][source.key]}")
+            st.warning(f"The {source.label} search didn't finish: {ss.genre_state['unavailable'][source.key]}. "
+                       "Genres already found are kept, and you can search again later.")
 
 
 def render_playlists_tab(sp, rows, labels):
@@ -368,6 +377,60 @@ def render_songs_tab(rows, labels):
     st.caption(f"Showing {len(frame):,} of {plural(len(rows), 'song')}")
 
 
+def bar_chart(counts, label, order="-x"):
+    """Horizontal bars with the song count at the end of each one."""
+    data = pd.DataFrame(list(counts.items()), columns=[label, "Songs"])
+    base = alt.Chart(data).encode(
+        y=alt.Y(f"{label}:N", sort=order, title=None, axis=alt.Axis(labelLimit=180, ticks=False, domain=False)),
+        x=alt.X("Songs:Q", title=None, axis=None), tooltip=[label, "Songs"])
+    bars = base.mark_bar(color="#1DB954", cornerRadiusEnd=3, size=16)
+    values = base.mark_text(align="left", dx=5, color="#FFFFFF").encode(text=alt.Text("Songs:Q", format=","))
+    st.altair_chart((bars + values).properties(height=alt.Step(28)), width="stretch")
+
+
+def length(minutes):
+    hours, rest = divmod(round(minutes), 60)
+    return f"{hours} h {rest} min" if hours else f"{rest} min"
+
+
+def render_stats_tab(rows, labels):
+    total = sum(row["minutes"] for row in rows)
+    classified = sum(label != UNCLASSIFIED for label in labels.values())
+    artists = Counter(artist["name"] for row in rows for artist in row_artists(row))
+    decades = Counter(f"{row['year'][:3]}0s" for row in rows if row["year"][:4].isdigit())
+    columns = st.columns(4)
+    columns[0].metric("Songs", f"{len(rows):,}")
+    columns[1].metric("Artists", f"{len(artists):,}")
+    columns[2].metric("Total length", length(total))
+    columns[3].metric("With a genre", f"{classified / len(rows):.0%}")
+
+    st.markdown("#### Songs by genre")
+    genres = Counter(labels.values())
+    bar_chart(genres, "Genre")
+    left, right = st.columns(2, gap="large")
+    with left:
+        st.markdown("#### Top artists")
+        bar_chart(dict(artists.most_common(10)), "Artist")
+    with right:
+        st.markdown("#### Songs by decade")
+        if decades:
+            bar_chart(decades, "Decade", order="ascending")
+        else:
+            st.caption("Spotify has no release dates for these songs.")
+
+    st.markdown("#### Genres in detail")
+    minutes, people = Counter(), {}
+    for row in rows:
+        minutes[labels[row["uri"]]] += row["minutes"]
+        people.setdefault(labels[row["uri"]], Counter()).update(a["name"] for a in row_artists(row)[:1])
+    st.dataframe(pd.DataFrame([{
+        "Genre": genre, "Songs": count, "Share": 100 * count / len(rows), "Total length": length(minutes[genre]),
+        "Average song": "{}:{:02d}".format(*divmod(round(60 * minutes[genre] / count), 60)),
+        "Top artist": next(iter(people[genre].most_common(1)), ("",))[0],
+    } for genre, count in genres.most_common()]), hide_index=True, width="stretch", column_config={
+        "Share": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f%%")})
+
+
 def render_sources(rows):
     """Where the genres come from, and which tags weren't recognized."""
     ss = st.session_state
@@ -377,9 +440,9 @@ def render_sources(rows):
     with st.expander("Genre sources"):
         st.dataframe(pd.DataFrame([{
             "Source": s.label,
-            "Status": "Unavailable" if s.key in state["unavailable"] else "Searched" if asked[s.key] else "Not searched",
+            "Status": "Didn't finish" if s.key in state["unavailable"] else "Searched" if asked[s.key] else "Not searched",
             "Artists searched": asked[s.key], "Songs with a genre": provided[s.label],
-        } for s in [SpotifyGenres(None)] + slow_sources()]), hide_index=True, width="stretch")
+        } for s in all_sources()]), hide_index=True, width="stretch")
         unmapped = state["unmapped"].most_common(15)
         if unmapped:
             st.caption("Tags that don't match any Genrer genre. To use one, add it to FAMILIES in genre_service.py.")
@@ -389,6 +452,8 @@ def render_sources(rows):
 def render_review(sp):
     ss = st.session_state
     rows = ss.tracks
+    # Worked out on every run, so an interrupted search still shows what it found.
+    ss.assigned = assign(rows, ss.genre_state)
     title, action = st.columns([4, 1], vertical_alignment="center")
     title.markdown("### " + " + ".join(source["name"] for source in ss.sources))
     if action.button("Change playlist", width="stretch"):
@@ -399,11 +464,13 @@ def render_review(sp):
     found = len(set(labels.values()) - {UNCLASSIFIED})
     st.caption(f"{plural(len(rows), 'song')}, {plural(len(artists), 'artist')}, {plural(found, 'genre')}")
     render_missing(rows)
-    playlists, songs = st.tabs(["Playlists", "Songs"])
+    playlists, songs, stats = st.tabs(["Playlists", "Songs", "Stats"])
     with playlists:
         render_playlists_tab(sp, rows, labels)
     with songs:
         render_songs_tab(rows, labels)
+    with stats:
+        render_stats_tab(rows, labels)
     render_sources(rows)
 
 

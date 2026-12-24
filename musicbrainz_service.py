@@ -8,12 +8,13 @@ import urllib.parse
 from pathlib import Path
 
 from genre_service import normalize
-from sources_service import Cache, http_json
+from sources_service import Cache, SourceUnavailable, http_json
 
 API = "https://musicbrainz.org/ws/2"
 GAP = 1.1
 BATCH = 20               # artists per batch
 ISRCS_PER_ARTIST = 2
+MAX_FAILURES = 2
 CACHE_FILE = Path(__file__).with_name(".musicbrainz_cache.json")
 
 
@@ -40,18 +41,44 @@ class MusicBrainzGenres:
         return artist["primary"]
 
     def lookup(self, artists):
+        """Batches by ISRC first, then the remaining artists one by one by name.
+
+        A request that fails is skipped, so that one bad moment doesn't end the whole search. After
+        MAX_FAILURES in a row the server is considered down.
+        """
+        by_name, skipped, failures = [], 0, 0
         for start in range(0, len(artists), BATCH):
             chunk = artists[start:start + BATCH]
             try:
                 ids = self._ids_by_isrc(chunk)
-                for artist in chunk:
-                    if artist["key"] not in ids:
-                        ids[artist["key"]] = self._id_by_name(artist["name"])
-                tags = self._tags_by_id({mbid for mbid in ids.values() if mbid})
+                tags = self._tags_by_id(set(ids.values()))
+            except SourceUnavailable:
+                skipped, failures = skipped + len(chunk), failures + 1
+                if failures == MAX_FAILURES:
+                    raise
+                continue
             finally:
                 self.cache.save()
+            failures = 0
+            by_name += [a for a in chunk if a["key"] not in ids]
             for artist in chunk:
-                yield artist["key"], tags.get(ids[artist["key"]], [])
+                if artist["key"] in ids:
+                    yield artist["key"], tags[ids[artist["key"]]]
+        for artist in by_name:
+            try:
+                mbid = self._id_by_name(artist["name"])
+                tags = self._tags_by_id({mbid}) if mbid else {}
+            except SourceUnavailable:
+                skipped, failures = skipped + 1, failures + 1
+                if failures == MAX_FAILURES:
+                    raise
+                continue
+            finally:
+                self.cache.save()
+            failures = 0
+            yield artist["key"], tags.get(mbid, [])
+        if skipped:
+            raise SourceUnavailable("it is too busy to answer every request")
 
     def _ids_by_isrc(self, artists):
         """{artist key: MBID}. An ISRC identifies the recording, so namesakes are not mixed up."""

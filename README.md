@@ -3,11 +3,11 @@
 Split a big Spotify playlist into one playlist per genre.
 
 1. Sign in with Spotify and choose one of your playlists, or paste a link.
-2. Genrer gives each artist a genre. "Find missing genres" asks MusicBrainz about the rest.
+2. Genrer gives each artist a genre, using Spotify and Wikidata. "Find missing genres" asks MusicBrainz about the rest.
 3. Correct anything you like in the Songs tab.
 4. Create one playlist per genre, or a single playlist with the genres you pick.
 
-Your original playlist isn't changed.
+The Stats tab shows your songs by genre, artist and decade. Your original playlist isn't changed.
 
 ## Setup
 
@@ -47,6 +47,7 @@ On Streamlit Community Cloud, add the same keys under *App settings → Secrets*
 | `main.py` | Interface (Streamlit) |
 | `genre_service.py` | Genre families and tag classification |
 | `genre_pipeline.py` | Engine: looks up each artist and splits the songs. Doesn't depend on Spotify |
+| `wikidata_service.py` | Genres from Wikidata, found by Spotify artist ID |
 | `musicbrainz_service.py` | Genres from MusicBrainz, looked up in batches |
 | `sources_service.py` | Requests, cache and optional sources |
 | `spotify_service.py` | Reading and creating playlists, and genres from Spotify |
@@ -67,6 +68,6 @@ Deezer and iTunes are off. [Deezer's terms](https://developers.deezer.com/termso
 
 ## Data and license
 
-The code is under the MIT license. Genre tags from [MusicBrainz](https://musicbrainz.org) are [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), for non-commercial use only. See also the [privacy policy](PRIVACY.md) and [Spotify's developer policy](https://developer.spotify.com/policy).
+The code is under the MIT license. Genres from [Wikidata](https://www.wikidata.org) are in the public domain (CC0). Genre tags from [MusicBrainz](https://musicbrainz.org) are [CC BY-NC-SA 3.0](https://creativecommons.org/licenses/by-nc-sa/3.0/), for non-commercial use only. See also the [privacy policy](PRIVACY.md) and [Spotify's developer policy](https://developer.spotify.com/policy).
 
 Genrer is not affiliated with Spotify.

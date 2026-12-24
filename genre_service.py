@@ -15,22 +15,24 @@ FAMILIES = {
         "trance", "psytrance", "goa trance", "drum and bass", "drum & bass", "dnb", "jungle", "dubstep",
         "brostep", "edm", "synthwave", "retrowave", "vaporwave", "ambient", "idm", "rave", "breakbeat",
         "breakcore", "gabber", "happy hardcore", "hardcore techno", "hardstyle", "dance", "electro swing",
-        "trip hop", "downtempo", "chillout", "chillwave", "big beat", "uk garage", "future bass", "eurodance"),
+        "trip hop", "downtempo", "chillout", "chillwave", "big beat", "uk garage", "future bass", "eurodance",
+        "hypertechno", "big room", "speedcore", "frenchcore", "moombahton", "drumstep", "nightcore",
+        "melbourne bounce", "electroclash", "hi nrg", "ebm", "bass music", "folktronica"),
     "Hip-Hop & Rap": (
         "hip hop", "hiphop", "rap", "trap", "drill", "grime", "phonk", "boom bap", "gangsta rap",
-        "emo rap", "lofi", "lo fi"),
+        "emo rap", "lofi", "lo fi", "rapping", "horrorcore", "crunk", "dirty south", "hyphy", "miami bass"),
     "Rock & Metal": (
         "rock", "rock and roll", "metal", "heavy metal", "nu metal", "metalcore", "thrash", "punk",
         "post punk", "post hardcore", "hardcore punk", "grunge", "emo", "shoegaze", "post rock",
         "hard rock", "indie", "indie rock", "alternative", "alternativo", "britpop", "new wave",
-        "psychedelic", "stoner"),
+        "psychedelic", "neo psychedelia", "stoner", "screamo", "rockabilly", "darkwave"),
     "Pop": (
         "pop", "hyperpop", "synthpop", "synth pop", "electropop", "k pop", "j pop", "c pop", "dance pop",
         "indie pop", "dream pop", "teen pop", "art pop", "bedroom pop", "power pop", "europop", "disco",
-        "city pop", "bubblegum"),
+        "city pop", "bubblegum", "shibuya kei", "adult standards", "adult contemporary", "chanson"),
     "R&B, Soul & Funk": (
         "r&b", "rnb", "r and b", "rhythm and blues", "soul", "funk", "motown", "neo soul", "quiet storm",
-        "alternative r&b", "contemporary r&b"),
+        "alternative r&b", "contemporary r&b", "urban contemporary", "gospel", "doo wop"),
     "Jazz": ("jazz", "bebop", "swing", "big band", "acid jazz"),
     "Classical": ("classical", "clasica", "baroque", "opera", "orchestral", "symphony", "chamber music",
                   "neoclassical", "contemporary classical"),
@@ -38,7 +40,10 @@ FAMILIES = {
         "latin", "latino", "latina", "musica latina", "reggaeton", "urbano", "urbano latino", "latin trap",
         "trap latino", "latin pop", "pop latino", "salsa", "bachata", "cumbia", "flamenco", "tango",
         "merengue", "cuarteto", "dembow", "corrido", "corridos tumbados", "regional mexican", "mariachi",
-        "norteno", "ranchera", "vallenato", "bolero", "rumba", "rock en espanol"),
+        "norteno", "ranchera", "vallenato", "bolero", "rumba", "rock en espanol",
+        "neoperreo", "perreo", "son cubano", "mambo", "guaracha", "rkt", "turreo", "cha cha cha",
+        "techengue", "corridos", "sierreno", "musica mexicana", "timba", "trova", "nueva trova", "banda",
+        "electrocumbia"),
     "Country & Folk": (
         "country", "folk", "bluegrass", "americana", "celtic", "singer songwriter", "indie folk",
         "alternative country", "honky tonk"),
@@ -47,9 +52,9 @@ FAMILIES = {
     "World": (
         "afrobeat", "afrobeats", "afropop", "amapiano", "world", "world music", "worldbeat", "bhangra",
         "klezmer", "african music", "asian music", "indian music", "brazilian", "mpb", "samba", "bossa nova",
-        "forro", "sertanejo", "fado", "bollywood"),
+        "forro", "sertanejo", "fado", "bollywood", "zouk", "indian film music"),
     "Soundtracks": (
-        "soundtrack", "film score", "original score", "movie soundtrack", "musical", "video game music",
+        "soundtrack", "score", "film score", "original score", "movie soundtrack", "musical", "musicals", "video game music",
         "films games", "ost", "anime"),
 }
 GENRES = list(FAMILIES) + [UNCLASSIFIED]

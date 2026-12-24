@@ -55,34 +55,39 @@ class Cache:
             pass
 
 
-def http_json(url, gap, timeout=20, retries=15):
-    """GET JSON, leaving `gap` seconds between calls to the same host. None on 404.
+def http_json(url, gap, data=None, timeout=20, patience=60):
+    """Request JSON, leaving `gap` seconds between calls to the same host. None on 404.
 
-    On 429/503 it waits as long as Retry-After asks (at least 1 to 5 s, growing) and tries again. It takes
-    many attempts because MusicBrainz refuses random requests when it is busy, whoever sends them.
+    Busy servers (429, 5xx, timeouts) are retried for up to `patience` seconds, waiting as long as
+    Retry-After asks. It takes many attempts because MusicBrainz refuses random requests when it is
+    busy, whoever sends them.
     """
     host = urllib.parse.urlparse(url).netloc
-    for attempt in range(retries + 1):
+    deadline = time.monotonic() + patience
+    pause = 1
+    while True:
         wait = gap - (time.monotonic() - _last.get(host, float("-inf")))
         if wait > 0:
             time.sleep(wait)
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers=_ua()), timeout=timeout) as res:
+            with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=_ua()),
+                                        timeout=timeout) as res:
                 return json.load(res)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return None
-            if exc.code in (429, 503) and attempt < retries:
-                asked = exc.headers.get("Retry-After", "")
-                time.sleep(max(min(attempt + 1, 5), min(int(asked), 60) if asked.isdigit() else 0))
-                continue
-            raise SourceUnavailable(f"HTTP {exc.code}; try again in a few minutes") from exc
-        except (OSError, ValueError) as exc:  # network down, timeout or a response that is not JSON
-            if attempt < 2:
-                continue
-            raise SourceUnavailable("no response; check your connection") from exc
+            if exc.code != 429 and exc.code < 500:
+                raise SourceUnavailable(f"it refused the request (HTTP {exc.code})") from exc
+            asked = exc.headers.get("Retry-After", "")
+            delay = max(pause, int(asked) if asked.isdigit() else 0)
+        except (OSError, ValueError):  # timeout, dropped connection or a response that is not JSON
+            delay = pause
         finally:
             _last[host] = time.monotonic()
+        if time.monotonic() + delay > deadline:
+            raise SourceUnavailable("it is too busy or not responding")
+        time.sleep(delay)
+        pause = min(pause + 1, 5)
 
 
 class DeezerGenres:

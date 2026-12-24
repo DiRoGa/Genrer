@@ -103,6 +103,40 @@ class MusicBrainz(unittest.TestCase):
         self.assertEqual(self.lookup([row(1, "A")], responses), {"A": []})
 
 
+    def test_one_failed_batch_does_not_end_the_search(self):
+        from genre_pipeline import collect_artists
+        rows = [row(n, f"A{n}", f"AAAAA00000{n:02d}") for n in range(45)]  # three batches
+        failed = []
+
+        def search(entity, query, limit):
+            if entity == "recording":
+                if not failed:
+                    failed.append(query)
+                    raise SourceUnavailable("busy")
+                return [{"isrcs": [f"AAAAA00000{n:02d}"], "artist-credit": [{"artist": {"id": f"m{n}", "name": f"A{n}"}}]}
+                        for n in range(45)]
+            return [{"id": f"m{n}", "tags": [{"name": "rock", "count": 1}]} for n in range(45)]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(mb, "_search", side_effect=search):
+            state = new_state()
+            resolve(rows, state, [mb.MusicBrainzGenres(Cache(Path(folder) / "c.json"))])
+            self.assertEqual(len(state["results"]), 25)
+            self.assertIn("musicbrainz", state["unavailable"])
+            resolve(rows, state, [mb.MusicBrainzGenres(Cache(Path(folder) / "c.json"))])
+        self.assertEqual((len(state["results"]), state["unavailable"]), (45, {}))
+        self.assertEqual(len(collect_artists(rows)), 45)
+
+
+class Wikidata(unittest.TestCase):
+    def test_genres_by_spotify_id(self):
+        import wikidata_service as wd
+        known, unknown = "a" * 22, "b" * 22
+        answer = {"results": {"bindings": [{"id": {"value": known}, "genre": {"value": "salsa music"}}]}}
+        with mock.patch.object(wd, "http_json", return_value=answer):
+            out = dict(wd.WikidataGenres().lookup([{"id": known, "key": known}, {"id": unknown, "key": unknown}]))
+        self.assertEqual(out, {known: [("salsa music", 1.0)], unknown: []})
+        self.assertFalse(wd.WikidataGenres().accepts({"id": None}))
+
+
 class Spotify(unittest.TestCase):
     def test_parse_playlist_id(self):
         for value in ("abc123", "spotify:playlist:abc123", "https://open.spotify.com/intl-es/playlist/abc123?si=x"):
