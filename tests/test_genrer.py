@@ -10,6 +10,7 @@ import spotipy
 sys.path.insert(0, str(Path(__file__).parents[1]))
 import musicbrainz_service as mb  # noqa: E402
 import spotify_service as spot  # noqa: E402
+import stats_tab as stats  # noqa: E402
 from genre_pipeline import assign, new_state, resolve, split_by_genre  # noqa: E402
 from genre_service import UNCLASSIFIED, classify_tags, match_family, normalize  # noqa: E402
 from sources_service import Cache, SourceUnavailable  # noqa: E402
@@ -135,6 +136,36 @@ class Wikidata(unittest.TestCase):
             out = dict(wd.WikidataGenres().lookup([{"id": known, "key": known}, {"id": unknown, "key": unknown}]))
         self.assertEqual(out, {known: [("salsa music", 1.0)], unknown: []})
         self.assertFalse(wd.WikidataGenres().accepts({"id": None}))
+
+
+class Stats(unittest.TestCase):
+    def songs(self, *specs):
+        return [{**row(n, artist), "year": year, "minutes": minutes} for n, (artist, year, minutes) in enumerate(specs)]
+
+    def test_facts(self):
+        rows = self.songs(("A", "1970", 3), ("A", "1990", 2.5), ("B*", "2020-01-01", 10))
+        labels = dict(zip((r["uri"] for r in rows), ("Pop", "Pop", "Jazz")))
+        found = dict(stats.facts(rows, labels))
+        self.assertIn("**Pop** leads with 2 songs, 67%", found["Your sound"])
+        self.assertIn("**A** appears most, in 2 songs", found["Your artists"])
+        self.assertIn("span 50 years", found["Time travel"])
+        self.assertIn("B\\*", found["Time travel"])
+        self.assertIn("(10:00)", found["Short and long"])
+        self.assertNotIn("Old and new", found)  # too few songs per genre
+
+    def test_ties_are_not_presented_as_winners(self):
+        rows = self.songs(("A", "", 0), ("A", "", 0), ("B", "", 0), ("B", "", 0))
+        labels = dict(zip((r["uri"] for r in rows), ("Pop", "Pop", "Jazz", "Jazz")))
+        found = dict(stats.facts(rows, labels))
+        self.assertIn("level at the top", found["Your sound"])
+        self.assertIn("**A** and **B** are tied at the top", found["Your artists"])
+        self.assertEqual(set(found), {"Your sound", "Your artists"})
+
+    def test_no_data(self):
+        rows = self.songs(("A", "", 0))
+        self.assertEqual(stats.facts(rows, {rows[0]["uri"]: UNCLASSIFIED}),
+                         [("Your artists", "Every artist appears just once.")])
+        self.assertEqual((stats.length(125), stats.length(3000), stats.clock(2.999)), ("2 h 5 min", "2 days 2 h", "3:00"))
 
 
 class Spotify(unittest.TestCase):

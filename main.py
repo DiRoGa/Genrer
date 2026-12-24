@@ -6,7 +6,6 @@ import re
 from collections import Counter
 from pathlib import Path
 
-import altair as alt
 import pandas as pd
 import requests
 import spotipy
@@ -21,6 +20,7 @@ from musicbrainz_service import MusicBrainzGenres
 from sources_service import optional_sources
 from spotify_service import (SCOPES, SpotifyGenres, create_playlists, fetch_playlists, list_my_playlists,
                              make_client, parse_playlist_id)
+from stats_tab import plural, render_stats_tab
 from wikidata_service import WikidataGenres
 
 load_dotenv()
@@ -33,10 +33,6 @@ STYLE = """<style>
 [data-testid="stColumn"]:has(.st-key-create_panel) {position: sticky; top: 4rem; align-self: flex-start;
     max-height: calc(100vh - 5rem); overflow-y: auto;}
 </style>"""
-
-
-def plural(count, noun):
-    return f"{count:,} {noun}" + ("" if count == 1 else "s")
 
 
 # ───────────────────────── Sign-in ─────────────────────────
@@ -149,7 +145,8 @@ def all_sources(sp=None):
 
 def forget_analysis():
     for key in list(st.session_state):
-        if key in ("tracks", "sources", "genre_state", "assigned", "manual", "created", "lookup_summary") \
+        if key in ("tracks", "sources", "genre_state", "assigned", "manual", "created", "lookup_summary",
+                   "stats_colors") \
                 or key.startswith(("include_", "name_", "songs_")):
             del st.session_state[key]
 
@@ -375,60 +372,6 @@ def render_songs_tab(rows, labels):
         ss.songs_version += 1
         st.rerun()
     st.caption(f"Showing {len(frame):,} of {plural(len(rows), 'song')}")
-
-
-def bar_chart(counts, label, order="-x"):
-    """Horizontal bars with the song count at the end of each one."""
-    data = pd.DataFrame(list(counts.items()), columns=[label, "Songs"])
-    base = alt.Chart(data).encode(
-        y=alt.Y(f"{label}:N", sort=order, title=None, axis=alt.Axis(labelLimit=180, ticks=False, domain=False)),
-        x=alt.X("Songs:Q", title=None, axis=None), tooltip=[label, "Songs"])
-    bars = base.mark_bar(color="#1DB954", cornerRadiusEnd=3, size=16)
-    values = base.mark_text(align="left", dx=5, color="#FFFFFF").encode(text=alt.Text("Songs:Q", format=","))
-    st.altair_chart((bars + values).properties(height=alt.Step(28)), width="stretch")
-
-
-def length(minutes):
-    hours, rest = divmod(round(minutes), 60)
-    return f"{hours} h {rest} min" if hours else f"{rest} min"
-
-
-def render_stats_tab(rows, labels):
-    total = sum(row["minutes"] for row in rows)
-    classified = sum(label != UNCLASSIFIED for label in labels.values())
-    artists = Counter(artist["name"] for row in rows for artist in row_artists(row))
-    decades = Counter(f"{row['year'][:3]}0s" for row in rows if row["year"][:4].isdigit())
-    columns = st.columns(4)
-    columns[0].metric("Songs", f"{len(rows):,}")
-    columns[1].metric("Artists", f"{len(artists):,}")
-    columns[2].metric("Total length", length(total))
-    columns[3].metric("With a genre", f"{classified / len(rows):.0%}")
-
-    st.markdown("#### Songs by genre")
-    genres = Counter(labels.values())
-    bar_chart(genres, "Genre")
-    left, right = st.columns(2, gap="large")
-    with left:
-        st.markdown("#### Top artists")
-        bar_chart(dict(artists.most_common(10)), "Artist")
-    with right:
-        st.markdown("#### Songs by decade")
-        if decades:
-            bar_chart(decades, "Decade", order="ascending")
-        else:
-            st.caption("Spotify has no release dates for these songs.")
-
-    st.markdown("#### Genres in detail")
-    minutes, people = Counter(), {}
-    for row in rows:
-        minutes[labels[row["uri"]]] += row["minutes"]
-        people.setdefault(labels[row["uri"]], Counter()).update(a["name"] for a in row_artists(row)[:1])
-    st.dataframe(pd.DataFrame([{
-        "Genre": genre, "Songs": count, "Share": 100 * count / len(rows), "Total length": length(minutes[genre]),
-        "Average song": "{}:{:02d}".format(*divmod(round(60 * minutes[genre] / count), 60)),
-        "Top artist": next(iter(people[genre].most_common(1)), ("",))[0],
-    } for genre, count in genres.most_common()]), hide_index=True, width="stretch", column_config={
-        "Share": st.column_config.ProgressColumn(min_value=0, max_value=100, format="%.0f%%")})
 
 
 def render_sources(rows):

@@ -7,7 +7,7 @@ Split a big Spotify playlist into one playlist per genre.
 3. Correct anything you like in the Songs tab.
 4. Create one playlist per genre, or a single playlist with the genres you pick.
 
-The Stats tab shows your songs by genre, artist and decade. Your original playlist isn't changed.
+The Stats tab has charts and facts about your songs. Your original playlist isn't changed.
 
 ## Setup
 
@@ -45,6 +45,7 @@ On Streamlit Community Cloud, add the same keys under *App settings → Secrets*
 | File | What it does |
 |---|---|
 | `main.py` | Interface (Streamlit) |
+| `stats_tab.py` | Stats tab: facts and charts |
 | `genre_service.py` | Genre families and tag classification |
 | `genre_pipeline.py` | Engine: looks up each artist and splits the songs. Doesn't depend on Spotify |
 | `wikidata_service.py` | Genres from Wikidata, found by Spotify artist ID |
