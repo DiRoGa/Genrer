@@ -57,7 +57,8 @@ WEAK = {"alternative", "alternativo", "indie", "dance", "world", "urbano"}
 
 
 def normalize(value):
-    text = unicodedata.normalize("NFKD", str(value)).encode("ascii", "ignore").decode().casefold()
+    # Quita acentos pero conserva otros alfabetos: si no, dos nombres en japonés quedarían iguales (vacíos).
+    text = "".join(c for c in unicodedata.normalize("NFKD", str(value)) if not unicodedata.combining(c)).casefold()
     text = re.sub(r"[-_/.]", " ", text)
     return re.sub(r"\s+", " ", text).strip()
 
@@ -103,15 +104,6 @@ def classify_tags(tags):
     ranked = [n for n, _ in sorted(matched[family], key=lambda x: -x[1])]
     return {"family": family, "tag": ranked[0], "tags": ranked[:5],
             "confidence": min(95, int(55 + 40 * share))}
-
-
-def map_genres(raw):
-    """Map a comma/semicolon separated genre string to a family."""
-    labels = [x.strip() for x in re.split(r"[,;|]", str(raw or "")) if x.strip()]
-    hit = classify_tags([(label, 1) for label in labels])
-    if not hit:
-        return None, "", 0
-    return hit["family"], f"Etiqueta: {hit['tag']}", hit["confidence"]
 
 
 def classify_track(title, artists, source=""):

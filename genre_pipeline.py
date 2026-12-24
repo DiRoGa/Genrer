@@ -1,15 +1,12 @@
-"""Cadena de fuentes: se resuelve cada ARTISTA una vez y el género se propaga a todas sus canciones."""
+"""Motor de géneros: resuelve cada ARTISTA una vez y propaga su género a todas sus canciones.
+
+No depende de Spotify ni de la interfaz. Recibe canciones como diccionarios y una lista de fuentes
+(ver la descripción de una fuente en sources_service.py).
+"""
 from collections import Counter
 
-from genre_service import classify_tags, classify_track, match_family, normalize
-from musicbrainz_service import artist_tags as musicbrainz_artist_tags
-from sources_service import Cache, SourceUnavailable, deezer_track_tags, itunes_artist_tags, spotify_artist_tags
-
-QUICK = ("spotify",)                            # rápidas: se ejecutan al analizar
-SLOW = ("deezer", "itunes", "musicbrainz")      # lentas: bajo demanda
-LABELS = {"spotify": "Spotify", "deezer": "Deezer",
-          "itunes": "iTunes", "musicbrainz": "MusicBrainz"}
-CAP = {"deezer": 80, "itunes": 70}              # fuentes con géneros muy amplios: menos fiabilidad
+from genre_service import GENRES, classify_tags, classify_track, match_family, normalize
+from sources_service import SourceUnavailable
 
 
 def new_state():
@@ -24,26 +21,7 @@ def row_artists(row):
             for a in listed if a.get("name")]
 
 
-def _fetch(source, info, sp_tags, cache):
-    if source == "spotify":
-        return sp_tags.get(info["id"], [])
-    if source == "deezer":
-        merged = []
-        for row in [r for r in info["tracks"] if r.get("ISRC")][:3]:
-            tags = deezer_track_tags(row["ISRC"], cache)
-            merged += tags
-            if classify_tags(tags):
-                return tags
-        return merged
-    if source == "itunes":
-        return itunes_artist_tags(info["name"], cache)
-    isrc = next((r["ISRC"] for r in info["tracks"] if r.get("ISRC")), "")
-    return musicbrainz_artist_tags(info["name"], isrc, cache)
-
-
-def resolve(sp, rows, state, sources, progress=None):
-    """Consulta `sources` para los artistas aún sin género. `progress(fracción, texto)`."""
-    cache = Cache()
+def collect_artists(rows):
     artists = {}
     for row in rows:
         for pos, artist in enumerate(row_artists(row)):
@@ -51,45 +29,36 @@ def resolve(sp, rows, state, sources, progress=None):
             if pos == 0:
                 info["primary"] = True
                 info["tracks"].append(row)
+    return artists
+
+
+def resolve(rows, state, sources, progress=None):
+    """Consulta `sources` en orden para los artistas aún sin género. `progress(fracción, texto)`."""
+    artists = collect_artists(rows)
     for number, source in enumerate(sources):
-        state["unavailable"].pop(source, None)  # reintentar: el límite de ritmo suele ser temporal
-        todo = [k for k, a in artists.items() if k not in state["results"]
-                and source not in state["tried"].get(k, ())
-                and (a["id"] if source == "spotify" else a["primary"])]
-        sp_tags = {}
-        if source == "spotify" and todo:
-            try:
-                sp_tags = spotify_artist_tags(sp, [artists[k]["id"] for k in todo], cache)
-            except Exception as exc:
-                state["unavailable"][source] = f"la API no devolvió datos ({exc})"
-                continue
-        errors = 0
-        for index, key in enumerate(todo):
-            info = artists[key]
-            try:
-                tags = _fetch(source, info, sp_tags, cache)
-            except SourceUnavailable as exc:
-                state["unavailable"][source] = str(exc)
-                break
-            except Exception:
-                errors += 1
-                if errors >= 5:
-                    state["unavailable"][source] = "demasiados errores de red"
-                    break
-                continue
-            state["tried"].setdefault(key, []).append(source)
-            hit = classify_tags(tags)
-            if hit:
-                hit["confidence"] = min(hit["confidence"], CAP.get(source, 95))
-                state["results"][key] = {**hit, "source": source}
-            else:
-                state["unmapped"].update(t for t, _ in tags if not match_family(t))
-            if progress:
-                progress((number + (index + 1) / len(todo)) / len(sources),
-                         f"{LABELS[source]}: {index + 1}/{len(todo)} artistas")
-            if index % 25 == 24:
-                cache.save()
-        cache.save()
+        state["unavailable"].pop(source.key, None)  # reintentar: los límites suelen ser temporales
+        todo = [a for key, a in artists.items() if key not in state["results"]
+                and source.key not in state["tried"].get(key, ()) and source.accepts(a)]
+        if not todo:
+            continue
+        if progress:
+            progress(number / len(sources), f"{source.label}: consultando {len(todo)} artistas…")
+        try:
+            for done, (key, tags) in enumerate(source.lookup(todo), 1):
+                state["tried"].setdefault(key, []).append(source.key)
+                hit = classify_tags(tags)
+                if hit:
+                    hit["confidence"] = min(hit["confidence"], source.cap)
+                    state["results"][key] = {**hit, "source": source.label}
+                else:
+                    state["unmapped"].update(t for t, _ in tags if not match_family(t))
+                if progress:
+                    progress((number + done / len(todo)) / len(sources),
+                             f"{source.label}: {done}/{len(todo)} artistas")
+        except SourceUnavailable as exc:
+            state["unavailable"][source.key] = str(exc)
+        except Exception as exc:  # un fallo de una fuente no debe impedir usar las demás
+            state["unavailable"][source.key] = f"error inesperado ({exc})"
 
 
 def assign(rows, state):
@@ -100,14 +69,22 @@ def assign(rows, state):
                        if a["key"] in state["results"]), None)
         if chosen:
             rec, pos, artist = chosen
-            evidence = f"{LABELS[rec['source']]}: {rec['tag']}"
+            evidence = f"{rec['source']}: {rec['tag']}"
             if pos:
                 evidence += f" (colaborador {artist['name']})"
             out[row["uri"]] = {"label": rec["family"], "confidence": rec["confidence"] - (10 if pos else 0),
                                "evidence": evidence, "tags": ", ".join(rec["tags"]),
-                               "source": LABELS[rec["source"]], "resolved": True}
+                               "source": rec["source"], "resolved": True}
         else:
             family, evidence, confidence = classify_track(row["Canción"], row["Artistas"], row["Fuente"])
             out[row["uri"]] = {"label": family, "confidence": confidence, "evidence": evidence,
                                "tags": "", "source": "Sin datos", "resolved": False}
     return out
+
+
+def split_by_genre(rows, labels):
+    """{género: [uri, …]} en el orden de la playlist original, sin repetidas ni géneros vacíos."""
+    groups = {genre: {} for genre in GENRES}
+    for row in rows:
+        groups[labels[row["uri"]]][row["uri"]] = None
+    return {genre: list(uris) for genre, uris in groups.items() if uris}

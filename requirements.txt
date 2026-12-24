@@ -1,4 +1,3 @@
-streamlit
-spotipy
+streamlit>=1.50
+spotipy>=2.26
 python-dotenv
-langdetect

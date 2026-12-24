@@ -8,3 +8,10 @@ __pycache__/
 *.sqlite3
 *.db
 artist_genre_cache.json
+.env.*
+!.env.example
+.genre_cache.json
+.musicbrainz_cache.json
+.streamlit/secrets.toml
+venv/
+.venv/
